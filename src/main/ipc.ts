@@ -1,5 +1,6 @@
 // Answers every call the window can make (the list is src/shared/channels.ts).
-import { app, BrowserWindow, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { readFile, writeFile } from 'node:fs/promises'
 import { ALLOWED_LINKS, API_CHANNELS as C } from '@shared/channels'
 import { normalizeChannel } from '@core/irc'
 import type { AppInfo, AuthStatus, DeepPartial, Settings } from '@shared/types'
@@ -56,6 +57,40 @@ export function registerIpc(d: Deps): void {
     if (patch?.ui && ('launchAtLogin' in patch.ui || 'startHidden' in patch.ui)) d.applyStartup()
     // A different channel or model server means a different connection.
     if (normalizeChannel(after.twitch.channel) !== channelBefore || `${after.llm.source}|${after.llm.customBaseUrl}` !== sourceBefore) void bot.restart()
+    return after
+  })
+  // A settings file carries the manner, the rules and the look; never the sign-in.
+  handle(C.settings.exportFile, async () => {
+    const w = d.window()
+    const opts = { title: 'Brackets', defaultPath: 'brackets-settings.json', filters: [{ name: 'JSON', extensions: ['json'] }] }
+    const res = w ? await dialog.showSaveDialog(w, opts) : await dialog.showSaveDialog(opts)
+    if (res.canceled || !res.filePath) return ''
+    const s = store.get()
+    const out = { brackets: 1, ui: { ...s.ui, welcomed: true }, twitch: { channel: s.twitch.channel }, persona: s.persona, behavior: s.behavior, llm: s.llm }
+    await writeFile(res.filePath, JSON.stringify(out, null, 2), 'utf8')
+    return res.filePath
+  })
+  handle(C.settings.importFile, async () => {
+    const w = d.window()
+    const opts = { title: 'Brackets', properties: ['openFile' as const], filters: [{ name: 'JSON', extensions: ['json'] }] }
+    const res = w ? await dialog.showOpenDialog(w, opts) : await dialog.showOpenDialog(opts)
+    const file = res.filePaths[0]
+    if (res.canceled || !file) return null
+    const data = JSON.parse(await readFile(file, 'utf8')) as Record<string, unknown>
+    if (!data || typeof data !== 'object' || data.brackets !== 1) throw new Error('not a Brackets settings file')
+    const before = store.get()
+    const pick = (k: string): unknown => (data[k] && typeof data[k] === 'object' ? data[k] : undefined)
+    const twitch = pick('twitch') as { channel?: unknown } | undefined
+    const after = store.patch({
+      ui: pick('ui') as DeepPartial<Settings['ui']>,
+      persona: pick('persona') as DeepPartial<Settings['persona']>,
+      behavior: pick('behavior') as DeepPartial<Settings['behavior']>,
+      llm: pick('llm') as DeepPartial<Settings['llm']>,
+      ...(typeof twitch?.channel === 'string' ? { twitch: { channel: twitch.channel } } : {})
+    })
+    if (normalizeChannel(after.twitch.channel) !== normalizeChannel(before.twitch.channel) || after.llm.source !== before.llm.source || after.llm.customBaseUrl !== before.llm.customBaseUrl) void bot.restart()
+    const ui = (pick('ui') ?? {}) as Record<string, unknown>
+    if ('launchAtLogin' in ui || 'startHidden' in ui) d.applyStartup()
     return after
   })
   handle(C.settings.reset, (section: 'persona' | 'behavior' | 'llm') => (['persona', 'behavior', 'llm'].includes(section) ? store.reset(section) : store.get()))

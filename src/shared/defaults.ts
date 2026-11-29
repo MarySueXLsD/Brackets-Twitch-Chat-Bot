@@ -1,4 +1,4 @@
-import type { Behavior, Lang, Persona, PresetId, Settings } from './types.ts'
+import type { Behavior, Kinds, Lang, Persona, PresetId, QuickReply, Settings } from './types.ts'
 
 export const APP_NAME = 'Brackets'
 
@@ -112,6 +112,7 @@ export const DEFAULT_SETTINGS: Settings = {
     swearing: false,
     emotes: [],
     typos: 1,
+    extra: '',
     useCustomPrompt: false,
     customPrompt: '',
     learnFromMe: true,
@@ -122,6 +123,17 @@ export const DEFAULT_SETTINGS: Settings = {
     ...PRESETS.active,
     spreadSec: 20,
     smartPick: true,
+    kinds: { praise: true, greetings: true, goodbyes: true, questions: true, jokes: true, reactions: true },
+    pickRules: '',
+    audience: { viewers: true, subs: true, vips: true, mods: true },
+    firstTimers: 'sooner',
+    quick: [],
+    flood: 'slower',
+    floodPerMin: 150,
+    floodMentions: true,
+    chantRepeats: 2,
+    skipSpam: true,
+    maxMsgChars: 300,
     replyToMentions: true,
     mentionGapSec: 12,
     questionBoost: 2,
@@ -163,6 +175,9 @@ export const DEFAULT_SETTINGS: Settings = {
 /** The starting manner in the given language. */
 export const defaultPersona = (lang: Lang): Persona => ({ ...DEFAULT_SETTINGS.persona, about: PERSONA_TEXT[lang].about, examples: [...PERSONA_TEXT[lang].examples], emotes: [], learned: [] })
 
+/** A new, empty ready answer for the settings page. */
+export const newQuickReply = (id: string): QuickReply => ({ id, on: true, words: [], replies: [], always: false })
+
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 /** Lay `patch` over `base`: objects merge key by key, everything else (arrays too) is replaced. */
@@ -186,6 +201,14 @@ const words = (list: unknown, max: number, len: number): string[] =>
     .map((x) => x.trim().slice(0, len))
     .filter(Boolean)
     .slice(0, max)
+
+/** Every key of `fallback`, as a boolean: what is missing takes the fallback. */
+function flags<T extends Kinds | Behavior['audience']>(v: unknown, fallback: T): T {
+  const src = isObject(v) ? v : {}
+  const out = { ...fallback }
+  for (const k of Object.keys(fallback) as (keyof T)[]) if (typeof src[k as string] === 'boolean') out[k] = src[k as string] as T[keyof T]
+  return out
+}
 
 /** Settings read from disk or sent by the window: fill what is missing, keep numbers in range. */
 export function sanitizeSettings(input: unknown): Settings {
@@ -212,6 +235,26 @@ export function sanitizeSettings(input: unknown): Settings {
   b.aliases = words(b.aliases, 20, 30)
   b.ignoreUsers = words(b.ignoreUsers, 200, 30).map((x) => x.replace(/^@/, '').toLowerCase())
   b.blocked = words(b.blocked, 200, 40)
+  b.floodPerMin = Math.round(clamp(b.floodPerMin, 20, 2000, d.behavior.floodPerMin))
+  b.chantRepeats = Math.round(clamp(b.chantRepeats, 0, 10, d.behavior.chantRepeats))
+  b.maxMsgChars = Math.round(clamp(b.maxMsgChars, 0, 500, d.behavior.maxMsgChars))
+  b.floodMentions = b.floodMentions !== false
+  b.skipSpam = b.skipSpam !== false
+  b.pickRules = String(b.pickRules ?? '').slice(0, 1000)
+  if (!['keep', 'slower', 'quiet'].includes(b.flood)) b.flood = d.behavior.flood
+  if (!['normal', 'sooner', 'always'].includes(b.firstTimers)) b.firstTimers = d.behavior.firstTimers
+  b.kinds = flags(b.kinds, d.behavior.kinds)
+  b.audience = flags(b.audience, d.behavior.audience)
+  b.quick = (Array.isArray(b.quick) ? b.quick : [])
+    .filter(isObject)
+    .slice(0, 40)
+    .map((q, i) => ({
+      id: typeof q.id === 'string' && q.id ? q.id.slice(0, 40) : `q${i}`,
+      on: q.on !== false,
+      words: words(q.words, 30, 40),
+      replies: words(q.replies, 20, 200),
+      always: q.always === true
+    }))
   if (!['auto', 'plain', 'mention', 'thread'].includes(b.replyMode)) b.replyMode = d.behavior.replyMode
   if (!['instant', 'fast', 'human', 'slow'].includes(b.typing)) b.typing = d.behavior.typing
   if (!['rare', 'normal', 'active', 'turbo', 'custom'].includes(b.preset)) b.preset = 'custom'
@@ -225,6 +268,7 @@ export function sanitizeSettings(input: unknown): Settings {
   p.brackets = Math.round(clamp(p.brackets, 0, 100, d.persona.brackets))
   p.typos = ([0, 1, 2] as const).includes(p.typos) ? p.typos : d.persona.typos
   p.customPrompt = String(p.customPrompt ?? '').slice(0, 6000)
+  p.extra = String(p.extra ?? '').slice(0, 1500)
   p.swearing = p.swearing === true
   if (!['auto', 'ru', 'en'].includes(p.lang)) p.lang = 'auto'
   if (!['auto', 'creator', 'viewer'].includes(p.role)) p.role = 'auto'

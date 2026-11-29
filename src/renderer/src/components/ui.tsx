@@ -217,11 +217,12 @@ export function TextArea({ value, onCommit, placeholder, rows = 3, ariaLabel, mo
 }
 
 /** A list of short words (names, keywords): type one, press Enter. */
-export function TagInput({ values, onChange, placeholder, ariaLabel }: { values: string[]; onChange: (v: string[]) => void; placeholder: string; ariaLabel: string }) {
+/** `commas`: a comma also ends an entry. Off for entries that are sentences. */
+export function TagInput({ values, onChange, placeholder, ariaLabel, commas = true }: { values: string[]; onChange: (v: string[]) => void; placeholder: string; ariaLabel: string; commas?: boolean }) {
   const [draft, setDraft] = useState('')
   const add = (): void => {
     const parts = draft
-      .split(/[,\n]/)
+      .split(commas ? /[,\n]/ : /\n/)
       .map((s) => s.trim())
       .filter(Boolean)
     if (!parts.length) return
@@ -231,7 +232,7 @@ export function TagInput({ values, onChange, placeholder, ariaLabel }: { values:
     setDraft('')
   }
   const onKey = (e: KeyboardEvent<HTMLInputElement>): void => {
-    if (e.key === 'Enter' || e.key === ',') {
+    if (e.key === 'Enter' || (commas && e.key === ',')) {
       e.preventDefault()
       add()
     } else if (e.key === 'Backspace' && !draft && values.length) onChange(values.slice(0, -1))

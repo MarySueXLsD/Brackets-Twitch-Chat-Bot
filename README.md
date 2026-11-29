@@ -19,13 +19,16 @@ The name comes from the closing bracket some people end a message with in place 
 - **Chooses what to answer, then answers.** These are two separate jobs for the model. First it looks over the latest messages for one you could answer without checking anything: praise, a hello or a goodbye, "how are you", a joke. Only then does it write the reply. Often the right choice is "none of these", and then it says nothing.
 - **Answers in general terms and makes nothing up.** It cannot see your stream, only the chat, so it states no facts about the game, your setup or what just happened. A question that needs one is passed over.
 - **Promises nothing in your name.** Requests for giveaways, moderator rights, gifts or dates are not answered.
+- **You decide what it answers, and whose messages.** Tick the kinds it may choose (praise, hellos, goodbyes, general questions, jokes, laughs), add rules of your own in plain words, answer only subscribers, VIPs or moderators, and welcome people who write in your chat for the first time.
+- **Ready answers.** Write your own lines for words such as "hi" ("hi {name})"); a matching message gets one of them as written, at once, with no model involved.
+- **Floods and spam.** When the chat goes over a pace you set (a raid, a giveaway), it answers half as often or waits until things calm down. Chants, shouting in capitals, held-down letters and walls of text are left alone.
 - **Not every message.** After each reply it pauses for a random time. Four paces from "rarely" to "full on", or your own numbers. Your name in a message is answered sooner.
 - **Writes like you.** You describe your manner and paste real messages of yours; it can also learn from what you type in chat yourself. The bracket at the end is added by the app, so it is there even when the model forgets.
 - **Types at a human speed** and drops a reply that would arrive too late.
 - **A monitor.** The chat, the replies, the reasons, and a rhythm strip that draws the chat like a step sequencer: a tick per message, a lit pad per reply, a playhead for now, and the pause after a reply hatched ahead of it.
 - **Test mode.** Replies are written and shown but not sent. Without a Twitch sign-in the app runs this way against any chat, as a guest.
 - **Works in the background.** Closing the window leaves it in the tray.
-- English and Russian interface, eight themes.
+- English and Russian interface, eight themes. Settings can be saved to a file and loaded on another computer; the sign-in and keys stay out of it.
 
 It can also sit in someone else's chat as one of the viewers; it tells which by whose channel it is, and there is a switch on the Style page.
 
@@ -46,14 +49,16 @@ The pictures use the built-in demo: a made-up stream with invented viewers and s
 | The monitor: a reply being written, earlier replies on the right | What was answered, and when nothing in the chat was fit to answer |
 | ![Style](docs/style.png) | ![Behavior](docs/behavior.png) |
 | Your manner, and a box to try it without sending anything | Four paces, shown with the pause each one takes |
-| ![Signing in](docs/account.png) | ![Model](docs/model.png) |
-| Signing in with a code; no password is typed anywhere | FreeLLMAPI runs inside the app; keys are optional |
-| ![Themes](docs/themes.png) | ![Graphite](docs/theme-graphite.png) |
-| Eight themes | Graphite |
-| ![Neon](docs/theme-neon.png) | ![Daylight](docs/theme-daylight.png) |
-| Neon | Daylight |
-| ![First start](docs/start.png) | ![Russian](docs/monitor-ru.png) |
-| First start: what is ready and what is missing | The same screen in Russian |
+| ![Messages](docs/messages.png) | ![Signing in](docs/account.png) |
+| What it may choose, and answers you write yourself | Signing in with a code; no password is typed anywhere |
+| ![Model](docs/model.png) | ![Themes](docs/themes.png) |
+| FreeLLMAPI runs inside the app; keys are optional | Eight themes |
+| ![Graphite](docs/theme-graphite.png) | ![Neon](docs/theme-neon.png) |
+| Graphite | Neon |
+| ![Daylight](docs/theme-daylight.png) | ![First start](docs/start.png) |
+| Daylight | First start: what is ready and what is missing |
+| ![Russian](docs/monitor-ru.png) | |
+| The same screen in Russian | |
 
 ## Install
 
@@ -76,13 +81,13 @@ To build a Client ID into a copy you hand to someone, put it on one line in `twi
 
 ## How a reply happens
 
-1. **Listen.** When the pause after the last reply is over, the app gathers the messages that could be answered at all. Bots, commands, links, votes like "+1", chants and messages between viewers are left out.
-2. **Choose.** The model is shown those messages and asked for one that can be answered in general terms, or for "none". When it finds none, the app waits longer before asking again.
+1. **Listen.** When the pause after the last reply is over, the app gathers the messages that could be answered at all. Bots, commands, links, chants, shouting, walls of text, messages between viewers and people you chose not to answer are left out. While the chat floods it may not listen at all.
+2. **Choose.** The model is shown those messages and asked for one of the kinds you ticked that can be answered in general terms, or for "none". When it finds none, the app waits longer before asking again.
 3. **Write.** The model gets your style, the last messages and the one it chose, with the rules above: general, nothing made up, nothing promised. It may still answer "skip".
 4. **Clean.** One line, your capitals and punctuation habits, no links or commands, nothing that reads like an assistant, a classifier's verdict or a model reasoning aloud.
 5. **Type.** The app waits as long as a person would need to type the answer, and gives up if that makes the reply stale.
 
-A message with your name in it skips the first two steps. With "the model chooses" switched off on the Behavior page, step 2 is a roll of the dice instead.
+A message with your name in it skips the first two steps, and so can a first-time chatter or a ready answer, if you set them to. A ready answer also skips steps 3 and 4: it is sent as you wrote it. With "the model chooses" switched off on the Behavior page, step 2 is a roll of the dice instead.
 
 `src/core/` holds these rules; they have no network or clock in them and are covered by `tests/`.
 
@@ -166,7 +171,7 @@ The pictures and the GIF on this page are made by the app itself. `src/main/shot
 | `src/main/router.ts`, `router/host.ts` | Running FreeLLMAPI |
 | `src/main/store.ts` | Settings and encrypted secrets |
 | `src/main/demo.ts` | The demo chat |
-| `src/renderer/` | The launcher window |
+| `src/renderer/` | The launcher window (`views/Messages.tsx` holds the page for what to answer and whom) |
 | `src/shared/` | Types, defaults and themes shared by both sides |
 | `tests/` | Unit tests for `src/core` |
 

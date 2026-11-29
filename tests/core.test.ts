@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { cleanOutgoing, normalizeChannel, parseIrcLine, privmsg, toChatMessage, unescapeTag } from '../src/core/irc.ts'
-import { addBrackets, addressedTo, asksIfBot, dedupeKey, hasLink, isQuestion, isReaction, isRefusal, mentions, sanitizeReply } from '../src/core/filters.ts'
+import { addBrackets, addressedTo, asksIfBot, dedupeKey, findQuick, hasLink, hasWord, isQuestion, isReaction, isRefusal, isSpammy, mentions, quickText, sanitizeReply } from '../src/core/filters.ts'
 import { classify, ineligible, Pacer, pickChance, typingDelay } from '../src/core/pacer.ts'
 import { buildPrompt, detectLang, pickExamples } from '../src/core/persona.ts'
 import { buildPickPrompt, parsePick } from '../src/core/picker.ts'
@@ -517,4 +517,109 @@ test('settings from disk are completed and kept in range', () => {
   assert.match(defaultPersona('ru').about, /в переписке с друзьями/)
   assert.notEqual(defaultPersona('en').examples, defaultPersona('en').examples)
   assert.deepEqual(merge({ a: { b: 1, c: [1, 2] } }, { a: { c: [3] } }), { a: { b: 1, c: [3] } })
+})
+
+// ------------------------------------------------------------------ messages page
+
+test('shouting, held-down letters and one word over and over count as spam; emotes and normal lines do not', () => {
+  assert.equal(isSpammy('ПОЧЕМУ НИКТО НЕ ОТВЕЧАЕТ МНЕ'), true)
+  assert.equal(isSpammy('аааааааааааа'), true)
+  assert.equal(isSpammy('го го го го го'), true)
+  assert.equal(isSpammy('KEKW KEKW KEKW', ['KEKW']), false)
+  assert.equal(isSpammy('ну это уже перебор, честно'), false)
+  assert.equal(isSpammy('OK'), false)
+  assert.equal(isSpammy('catJAM catJAM vibes'), false)
+})
+
+test('ready answers match words and their starts, and do not repeat the last line', () => {
+  assert.equal(hasWord('приветик всем', 'привет'), true)
+  assert.equal(hasWord('this is fine', 'hi'), false)
+  assert.equal(hasWord('Hi chat', 'hi'), true)
+  const rules = [
+    { id: 'a', on: false, words: ['привет'], replies: ['выключен'], always: false },
+    { id: 'b', on: true, words: ['привет', 'хай'], replies: ['привет, {name})', 'хай)'], always: false }
+  ]
+  assert.equal(findQuick('ну привет', rules)?.id, 'b')
+  assert.equal(findQuick('как дела', rules), undefined)
+  const first = quickText(rules[1].replies, 'Котик', 'chan', '', () => 0)
+  assert.deepEqual(first, { line: 'привет, {name})', text: 'привет, Котик)' })
+  assert.equal(quickText(rules[1].replies, 'Котик', 'chan', first.line, () => 0).text, 'хай)')
+})
+
+test('who gets an answer goes by badges; long, chanted, spammy and switched-off kinds are left alone', () => {
+  const subsOnly: Behavior = { ...B, audience: { viewers: false, subs: true, vips: false, mods: false } }
+  assert.equal(ineligible(msg('как дела у всех'), subsOnly, 'mylogin', 'chat'), 'audience')
+  assert.equal(ineligible(msg('как дела у всех', { sub: true }), subsOnly, 'mylogin', 'chat'), undefined)
+  assert.equal(ineligible(msg('как дела у всех', { broadcaster: true }), subsOnly, 'mylogin', 'chat'), undefined)
+  assert.equal(ineligible(msg('начало ' + 'слово '.repeat(60)), B, 'mylogin', 'chat'), 'too_long')
+  assert.equal(ineligible(msg('плюс плюс'), B, 'mylogin', 'chat', 2), 'copypaste')
+  assert.equal(ineligible(msg('плюс плюс'), { ...B, chantRepeats: 0 }, 'mylogin', 'chat', 5), undefined)
+  assert.equal(ineligible(msg('ПОЧЕМУ НИКТО НЕ ОТВЕЧАЕТ МНЕ'), B, 'mylogin', 'chat'), 'spam')
+  assert.equal(ineligible(msg('ПОЧЕМУ НИКТО НЕ ОТВЕЧАЕТ МНЕ'), { ...B, skipSpam: false }, 'mylogin', 'chat'), undefined)
+  const noLaughs: Behavior = { ...B, kinds: { ...B.kinds, reactions: false } }
+  assert.equal(ineligible(msg('ахахах'), noLaughs, 'mylogin', 'chat'), 'reaction')
+  assert.equal(ineligible(msg('ахахах'), B, 'mylogin', 'chat'), undefined)
+})
+
+test('a first-timer is picked sooner, or welcomed at once when set to always', () => {
+  const newbie = msg('всем привет, я тут впервые', { first: true })
+  assert.equal(classify(newbie, B, 'mylogin'), 'first')
+  assert.equal(classify(newbie, { ...B, firstTimers: 'normal' }, 'mylogin'), 'chat')
+  const ctx = { ownLogin: 'mylogin', perMin: 60, busy: false, paused: false, slow: 0, now: 1000 }
+  const sooner = new Pacer(() => 0.99).consider(newbie, B, ctx)
+  assert.ok(Math.abs((sooner.chance ?? 0) - 3 / 20) < 1e-9)
+  const pacer = new Pacer(() => 0.99)
+  pacer.nextWindowAt = 999_999
+  const always = pacer.consider(newbie, { ...B, firstTimers: 'always' }, ctx)
+  assert.equal(always.reply, true)
+  assert.equal(always.trigger, 'first')
+})
+
+test('while the chat floods it waits, or answers only mentions; "slower" doubles the pause', () => {
+  const quiet: 'quiet' = 'quiet'
+  const ctx = { ownLogin: 'mylogin', perMin: 400, busy: false, paused: false, slow: 0, now: 1000, flood: quiet }
+  assert.equal(new Pacer(() => 0).consider(msg('классный стрим'), B, ctx).reason, 'flood')
+  assert.equal(new Pacer(() => 0).consider(msg('@mylogin привет'), B, ctx).reply, true)
+  assert.equal(new Pacer(() => 0).consider(msg('@mylogin привет'), { ...B, floodMentions: false }, ctx).reason, 'flood')
+  const calm = new Pacer(() => 0)
+  calm.onReply(0, 'chat', 'viewer1', B)
+  const slow = new Pacer(() => 0)
+  slow.onReply(0, 'chat', 'viewer1', B, 0, { stretch: 2 })
+  assert.equal(slow.nextWindowAt, calm.nextWindowAt * 2)
+  // A ready answer marked "always" goes out without waiting for the pause.
+  const quick = new Pacer(() => 0.99)
+  quick.nextWindowAt = 999_999
+  assert.equal(quick.consider(msg('привет всем'), B, { ...ctx, flood: 'off', quick: true }).reply, true)
+})
+
+test('the choosing instructions follow the kinds, first-timers and the own rules', () => {
+  const lines = [{ name: 'Аня', text: 'привет всем', first: true }, { name: 'Боб', text: 'как дела?' }]
+  const all = buildPickPrompt(lines, 'ru', 'creator')
+  assert.match(all.user, /1\. Аня \(впервые в чате\): привет всем/)
+  assert.match(all.system, /поприветствовать/)
+  assert.doesNotMatch(all.system, /Также не подходят/)
+  const some = buildPickPrompt(lines, 'ru', 'creator', { kinds: { ...B.kinds, questions: false, reactions: false }, rules: 'не отвечай про донаты' })
+  assert.match(some.system, /Также не подходят: вопросы, смех и короткие реакции\./)
+  assert.doesNotMatch(some.system, /общий вопрос к стримеру/)
+  assert.match(some.system, /не отвечай про донаты/)
+  const en = buildPickPrompt(lines, 'en', 'viewer', { kinds: { ...B.kinds, greetings: false } })
+  assert.match(en.system, /Also not good ones: hellos\./)
+})
+
+test('the reply prompt welcomes a first-timer and carries the extra rules', () => {
+  const p = { ...defaultPersona('ru'), extra: 'зрителей зовёшь котиками' }
+  const out = buildPrompt(p, { login: 'me', channel: 'me', title: '', game: '', history: [], target: { name: 'Аня', text: 'привет' }, trigger: 'first', lang: 'ru', maxChars: 140, role: 'creator', first: true })
+  assert.match(out.user, /впервые/)
+  assert.match(out.system, /зрителей зовёшь котиками/)
+})
+
+test('new settings are filled in and kept in range', () => {
+  const s = sanitizeSettings({ behavior: { floodPerMin: 5, chantRepeats: 99, flood: 'party', kinds: { praise: false, bogus: true }, quick: [{ words: ['hi', ''], replies: ['hey)'], always: 'yes' }, 'junk'] } })
+  assert.equal(s.behavior.floodPerMin, 20)
+  assert.equal(s.behavior.chantRepeats, 10)
+  assert.equal(s.behavior.flood, 'slower')
+  assert.deepEqual(s.behavior.kinds, { ...DEFAULT_SETTINGS.behavior.kinds, praise: false })
+  assert.equal(s.behavior.quick.length, 1)
+  assert.deepEqual(s.behavior.quick[0], { id: 'q0', on: true, words: ['hi'], replies: ['hey)'], always: false })
+  assert.equal(s.persona.extra, '')
 })

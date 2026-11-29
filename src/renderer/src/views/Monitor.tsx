@@ -30,6 +30,7 @@ function useNow(active: boolean): number {
 
 const TRIGGER: Record<Trigger, [string, string]> = {
   mention: ['обращение', 'mention'],
+  first: ['впервые в чате', 'first time in chat'],
   question: ['вопрос', 'question'],
   keyword: ['ключевое слово', 'keyword'],
   streamer: ['стример', 'streamer'],
@@ -66,6 +67,11 @@ const OUTCOME: Record<DecisionEntry['outcome'], [string, string]> = {
   short: ['слишком короткое', 'too short'],
   emote_only: ['только эмоуты', 'emotes only'],
   copypaste: ['чат повторяет одно и то же', 'the chat is repeating one line'],
+  spam: ['капс или флуд', 'shouting or flooding'],
+  too_long: ['слишком длинное', 'too long'],
+  audience: ['не из тех, кому отвечать', 'not among those to answer'],
+  reaction: ['реакции выключены', 'reactions are switched off'],
+  flood: ['чат кипит', 'the chat is flooding'],
   bot_question: ['спрашивают, не бот ли ты: ответь сам', 'asked whether you are a bot: yours to answer'],
   directed: ['адресовано другому', 'addressed to someone else'],
   cooldown: ['пауза после ответа', 'pause after a reply'],
@@ -131,7 +137,8 @@ function NextReply({ s, l }: { s: BotStatus; l: L }) {
     const phase = s.job.phase === 'choosing' ? l('выбирает', 'choosing') : s.job.phase === 'reading' ? l('читает', 'reading') : s.job.phase === 'thinking' ? l('думает', 'thinking') : l('печатает', 'typing')
     return <Readout value={<span className="live">{phase}</span>} label={s.job.phase === 'choosing' ? l('на что ответить', 'what to answer') : l('пишет ответ', 'writing a reply')} />
   }
-  if (s.nextWindowAt > now) return <Readout value={mmss(s.nextWindowAt - now)} label={l('пауза до ответа', 'pause before a reply')} />
+  if (s.flood === 'quiet') return <Readout value={l('молчит', 'quiet')} label={l('ждёт, пока чат утихнет', 'until the chat calms down')} tone="warn" />
+  if (s.nextWindowAt > now) return <Readout value={mmss(s.nextWindowAt - now)} label={s.flood === 'slower' ? l('пауза вдвое длиннее: чат кипит', 'pause doubled: chat flooding') : l('пауза до ответа', 'pause before a reply')} />
   return <Readout value={l('ждёт', 'ready')} label={l('ответит на одно из ближайших', 'answers one of the next')} tone="live" />
 }
 
@@ -194,7 +201,7 @@ function Transport({ s, l }: { s: BotStatus; l: L }) {
       </button>
       <ChannelBox l={l} />
       <div className="h-9 w-px shrink-0 bg-line" />
-      <Readout value={s.state === 'running' ? s.perMin : '—'} unit={s.state === 'running' ? l('в мин', '/min') : undefined} label={l('темп чата', 'chat tempo')} tone={s.state === 'running' ? undefined : 'dim'} />
+      <Readout value={s.state === 'running' ? s.perMin : '—'} unit={s.state === 'running' ? l('в мин', '/min') : undefined} label={s.state === 'running' && s.flood !== 'off' ? l('чат кипит', 'chat flooding') : l('темп чата', 'chat tempo')} tone={s.state !== 'running' ? 'dim' : s.flood !== 'off' ? 'warn' : undefined} />
       <Readout className="max-[1180px]:hidden" value={count} label={s.test ? l('ответов написано', 'replies written') : l('ответов отправлено', 'replies sent')} tone={count ? undefined : 'dim'} />
       <NextReply s={s} l={l} />
       <span className="min-w-0 flex-1" />
@@ -265,6 +272,7 @@ const Row = memo(function Row({ item, dark, l, fresh }: { item: FeedItem; dark: 
         </span>
         {m.broadcaster && <span className="ml-1.5 text-[0.72rem] text-text-3">{l('стример', 'streamer')}</span>}
         {m.mod && !m.broadcaster && <span className="ml-1.5 text-[0.72rem] text-text-3">{l('мод', 'mod')}</span>}
+        {m.first && <span className="ml-1.5 text-[0.72rem] text-petal">{l('впервые', 'new')}</span>}
         {m.self && <span className="ml-1.5 text-[0.72rem] text-petal">{l('ты', 'you')}</span>}
         <span className="text-text-3">{m.action ? ' ' : ': '}</span>
         <span className={cn('selectable text-text', m.action && 'italic')}>{m.text}</span>
@@ -379,7 +387,15 @@ function NowCard({ s, l }: { s: BotStatus; l: L }) {
   const job = s.job
   const now = useNow(Boolean(job?.sendAt))
   if (s.state !== 'running') return <p className="text-[0.88rem] leading-relaxed text-text-3">{s.state === 'error' && s.error ? <span className="text-danger">{l(s.error.ru, s.error.en)}</span> : l('Остановлено. Нажми «Старт».', 'Stopped. Press Start.')}</p>
-  if (!job) return <p className="text-[0.88rem] leading-relaxed text-text-3">{l('Читает чат и ждёт подходящий момент.', 'Reading the chat and waiting for the right moment.')}</p>
+  if (!job) {
+    const text =
+      s.flood === 'quiet'
+        ? l('Чат кипит, поэтому Brackets молчит, пока он не утихнет. Это настраивается на странице «Сообщения».', 'The chat is flooding, so Brackets stays quiet until it calms down. This is set on the Messages page.')
+        : s.flood === 'slower'
+          ? l('Чат кипит: паузы между ответами вдвое длиннее, пока он не утихнет.', 'The chat is flooding: pauses between replies are twice as long until it calms down.')
+          : l('Читает чат и ждёт подходящий момент.', 'Reading the chat and waiting for the right moment.')
+    return <p className="text-[0.88rem] leading-relaxed text-text-3">{text}</p>
+  }
   if (job.phase === 'choosing') {
     return (
       <div>

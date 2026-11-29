@@ -23,6 +23,8 @@ export interface PromptContext {
   role: Role
   /** The message is only a laugh, an emote or a single word: answer in kind. */
   reaction?: boolean
+  /** It is the viewer's first message in this channel. */
+  first?: boolean
 }
 
 export interface ChatPrompt {
@@ -188,7 +190,8 @@ function builtIn(p: Persona, c: PromptContext): string {
     ...(ru ? whoRu(c) : whoEn(c)),
     ru ? `Как ты пишешь:\n${bullets(styleRu(p, c))}` : `How you write:\n${bullets(styleEn(p, c))}`,
     !examples.length ? '' : ru ? `Вот как ты обычно пишешь (это твоя манера, не повторяй эти фразы дословно):\n${bullets(examples)}` : `This is how you usually write (it is your manner; do not repeat these lines word for word):\n${bullets(examples)}`,
-    (ru ? rulesRu(c) : rulesEn(c)).join('\n')
+    (ru ? rulesRu(c) : rulesEn(c)).join('\n'),
+    p.extra.trim() ? (ru ? `Ещё от себя (это тоже правила, они важнее примеров):\n${p.extra.trim()}` : `More of your own (these are rules too, and they come before the examples):\n${p.extra.trim()}`) : ''
   ]
     .filter(Boolean)
     .join('\n\n')
@@ -216,9 +219,13 @@ export function buildPrompt(p: Persona, c: PromptContext): ChatPrompt {
   const you = ru ? 'ты' : 'you'
   const log = c.history.map((m) => `${m.own ? `${c.login} (${you})` : m.name}: ${flat(m.text)}`).join('\n')
   const about = creator
-    ? ru
-      ? `Зритель ${c.target.name} пишет в твоём чате. Ответь на это сообщение:`
-      : `The viewer ${c.target.name} writes in your chat. Answer this message:`
+    ? c.first
+      ? ru
+        ? `Зритель ${c.target.name} пишет в твоём чате впервые. Поприветствуй его как нового зрителя и ответь на это сообщение:`
+        : `The viewer ${c.target.name} writes in your chat for the first time. Welcome them as a new viewer and answer this message:`
+      : ru
+        ? `Зритель ${c.target.name} пишет в твоём чате. Ответь на это сообщение:`
+        : `The viewer ${c.target.name} writes in your chat. Answer this message:`
     : c.trigger === 'mention'
       ? ru
         ? `${c.target.name} обращается к тебе. Ответь на это сообщение:`

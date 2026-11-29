@@ -7,8 +7,8 @@ import { randomUUID } from 'node:crypto'
 import { COMMON_EMOTES } from '@shared/defaults'
 import type { AuthStatus, Behavior, BotEvent, BotSnapshot, BotStatus, Beat, ChatMessage, Decision, DecisionEntry, DropReason, FeedItem, Job, Lang, LlmSample, PauseReason, ReplyItem, Role, SkipReason, Trigger } from '@shared/types'
 import { normalizeChannel } from '@core/irc'
-import { addBrackets, dedupeKey, hasLink, isReaction, sanitizeReply, wordLetters } from '@core/filters'
-import { ineligible, classify, Pacer, typingDelay } from '@core/pacer'
+import { addBrackets, dedupeKey, findQuick, hasLink, isReaction, quickText, sanitizeReply, wordLetters } from '@core/filters'
+import { ineligible, classify, isDirect, Pacer, typingDelay } from '@core/pacer'
 import { buildPrompt, detectLang, type ChatPrompt, type PromptLine } from '@core/persona'
 import { buildPickPrompt, parsePick } from '@core/picker'
 import type { Store } from './store'
@@ -92,6 +92,7 @@ const freshStatus = (): BotStatus => ({
   perMin: 0,
   nextWindowAt: 0,
   pausedUntil: 0,
+  flood: 'off',
   job: null,
   llm: { lastVia: '', lastMs: 0, avgMs: 0, errors: 0, lastError: '' }
 })
@@ -131,6 +132,10 @@ export class Bot extends EventEmitter {
   /** How many times in a row the model found nothing to answer; each one makes the next look later. */
   private noPick = 0
   private retriedAuth = false
+  /** While the chat floods: the moment it counts as calm again, if it stays below the line. */
+  private floodCalmAt = 0
+  /** The ready answer sent last, so the next one is a different line when there is a choice. */
+  private lastQuick = ''
 
   constructor(store: Store, auth: Account, router: Router, chat: ChatSource, options: { model?: Model; demo?: DemoScene } = {}) {
     super()
@@ -316,6 +321,7 @@ export class Bot extends EventEmitter {
     this.history = []
     this.arrivals = []
     this.recent = []
+    this.floodCalmAt = 0
     this.chat.connect(account.login, this.token, channel)
     this.pushStatus()
   }
@@ -381,6 +387,7 @@ export class Bot extends EventEmitter {
     const before = this.status.perMin
     this.refreshRate()
     let changed = before !== this.status.perMin
+    if (this.updateFlood(now)) changed = true
     if (this.status.pausedUntil && now >= this.status.pausedUntil) {
       this.status.pausedUntil = 0
       delete this.status.pauseReason
@@ -411,6 +418,35 @@ export class Bot extends EventEmitter {
     if (!info) return
     this.status.stream = { known: true, ...info }
     this.pushStatus()
+  }
+
+  /**
+   * A flood is a chat faster than the set line, measured over the last minute and over the last
+   * fifteen seconds (a raid shows in the second long before the first). It ends after twenty
+   * seconds below the line. Returns whether the state changed.
+   */
+  private updateFlood(now: number): boolean {
+    const b = this.store.get().behavior
+    const burst = this.arrivals.filter((t) => now - t < 15000).length * 4
+    const rate = Math.max(this.status.perMin, burst)
+    const over = b.flood !== 'keep' && rate >= b.floodPerMin
+    if (over) this.floodCalmAt = now + 20000
+    const next: BotStatus['flood'] = b.flood === 'keep' ? 'off' : over || (this.status.flood !== 'off' && now < this.floodCalmAt) ? b.flood : 'off'
+    if (next === this.status.flood) return false
+    const was = this.status.flood
+    this.status.flood = next
+    if (next === 'quiet') {
+      // What was gathered before the flood is about messages long gone by the time it ends.
+      this.candidates = []
+      this.note('warn', `Чат кипит: около ${rate} сообщений в минуту. Молчу, пока не утихнет${b.floodMentions && b.replyToMentions ? ' (на обращения отвечаю)' : ''}`, `The chat is flooding: about ${rate} messages a minute. Staying quiet until it calms down${b.floodMentions && b.replyToMentions ? ' (mentions still answered)' : ''}`)
+    } else if (next === 'slower') this.note('info', `Чат кипит: около ${rate} сообщений в минуту. Паузы между ответами вдвое длиннее`, `The chat is flooding: about ${rate} messages a minute. Pauses between replies are twice as long`)
+    else if (was !== 'off') this.note('ok', 'Чат успокоился, отвечаю как обычно', 'The chat has calmed down, answering as usual')
+    return true
+  }
+
+  /** Words whose capitals are emotes rather than shouting. */
+  private keepCase(): string[] {
+    return [...COMMON_EMOTES, ...this.store.get().persona.emotes, ...this.chatEmotes()]
   }
 
   // ------------------------------------------------------------------ holds
@@ -500,11 +536,24 @@ export class Bot extends EventEmitter {
     this.arrivals.push(Date.now())
     this.refreshRate()
     const now = Date.now()
+    this.updateFlood(now)
+    const quick = findQuick(m.text, s.behavior.quick)
     // How many of the last messages say exactly this: a chant or a copypasta going round.
     const key = dedupeKey(m.text)
     let repeats = 0
     for (let i = this.history.length - 2; i >= 0 && i >= this.history.length - 31; i--) if (dedupeKey(this.history[i].text) === key) repeats++
-    const decision = this.pacer.consider(m, s.behavior, { now, ownLogin: own, perMin: this.status.perMin, busy: this.status.job !== null, paused: now < this.status.pausedUntil, slow: this.chat.privileged ? 0 : this.status.room.slow, repeats })
+    const decision = this.pacer.consider(m, s.behavior, {
+      now,
+      ownLogin: own,
+      perMin: this.status.perMin,
+      busy: this.status.job !== null,
+      paused: now < this.status.pausedUntil,
+      slow: this.chat.privileged ? 0 : this.status.room.slow,
+      repeats,
+      flood: this.status.flood,
+      quick: quick?.always === true,
+      keepCase: this.keepCase()
+    })
     this.beat(decision.trigger === 'mention' ? 'a' : 'm', m.text, now)
 
     // "Open": the message may be answered and the pause is over; only the dice were left to roll.
@@ -513,9 +562,10 @@ export class Bot extends EventEmitter {
       if (decision.reply) this.decide(m, decision.trigger, 'offline_stream')
       return
     }
-    // Being called by name is answered at once. Anything else is not left to the dice: it joins
-    // the messages the model will choose from.
-    const direct = decision.trigger === 'mention' && s.behavior.replyToMentions
+    // Being called by name is answered at once. A message with a ready answer needs no model to
+    // choose it. Anything else is not left to the dice: it joins the messages the model will choose from.
+    const direct = isDirect(decision.trigger, s.behavior, quick?.always === true)
+    if (open && !direct && quick) return void this.reply(m, { ...decision, reply: true })
     if (open && !direct && s.behavior.smartPick) {
       this.candidates.push(m)
       this.listen()
@@ -571,7 +621,7 @@ export class Bot extends EventEmitter {
     // Only what is still fresh enough to answer, the newest ten.
     const pool = this.candidates.filter((m) => started - m.ts < 20000).slice(-10)
     this.candidates = []
-    if (!pool.length || started < this.status.pausedUntil) return
+    if (!pool.length || started < this.status.pausedUntil || this.status.flood === 'quiet') return
 
     this.choosing = true
     const job: Job = { id: randomUUID(), phase: 'choosing', to: { name: '', text: '' }, trigger: 'chat', startedAt: started, pool: pool.length }
@@ -581,7 +631,12 @@ export class Bot extends EventEmitter {
     let unread = ''
     try {
       const s = this.store.get()
-      const prompt = buildPickPrompt(pool.map((m) => ({ name: m.name, text: m.text })), this.language(), this.role())
+      const prompt = buildPickPrompt(
+        pool.map((m) => ({ name: m.name, text: m.text, first: m.first })),
+        this.language(),
+        this.role(),
+        { kinds: s.behavior.kinds, rules: s.behavior.pickRules }
+      )
       // Two tries: free models sometimes answer a request for a number with a paragraph. Each try
       // gets fifteen seconds at most; a choice that takes longer is about messages long gone.
       for (let attempt = 0; attempt < 2 && epoch === this.epoch; attempt++) {
@@ -699,7 +754,8 @@ export class Bot extends EventEmitter {
       lang,
       maxChars: s.behavior.maxChars,
       role: this.role(),
-      reaction: trigger !== 'mention' && isReaction(target.text)
+      reaction: trigger !== 'mention' && isReaction(target.text),
+      first: target.first
     })
     return { ...prompt, lang, target: target.text, from: target.name }
   }
@@ -737,7 +793,7 @@ export class Bot extends EventEmitter {
           lowercase: s.persona.lowercase,
           noPeriod: s.persona.noPeriod,
           emoji: s.persona.emoji,
-          keepCase: [...COMMON_EMOTES, ...s.persona.emotes, ...this.chatEmotes()],
+          keepCase: this.keepCase(),
           blocked: s.behavior.blocked,
           ownLogin: this.status.login,
           lang: prompt.lang,
@@ -793,9 +849,13 @@ export class Bot extends EventEmitter {
       job.phase = 'thinking'
       this.pushStatus()
 
-      const written = await this.write(this.promptFor(m, decision.trigger))
+      // A ready answer the person wrote is sent as written; the model is not asked.
+      const quick = findQuick(m.text, b.quick)
+      const ready = quick ? quickText(quick.replies, m.name, this.status.channel, this.lastQuick) : null
+      const written = ready?.text ? { ok: true as const, text: ready.text, raw: '', via: 'ready', ms: 0 } : await this.write(this.promptFor(m, decision.trigger))
       if (epoch !== this.epoch) return
       if (!written.ok) return drop(written.reason, written.detail)
+      if (ready) this.lastQuick = ready.line
 
       // A streamer answers a viewer, so the reply is tied to that viewer's message. A viewer's
       // remark is just said, unless someone called them by name.
@@ -817,7 +877,8 @@ export class Bot extends EventEmitter {
       if (now < this.status.pausedUntil) return drop('paused')
       // A reply to something said a minute ago reads as a glitch.
       // A message the model chose has already waited through the choosing; give it a little longer.
-      const limit = b.maxStaleSec * (decision.trigger === 'mention' || how === 'forced' ? 3 : how === 'picked' ? 1.5 : 1) * 1000
+      const direct = isDirect(decision.trigger, b, quick?.always === true)
+      const limit = b.maxStaleSec * (direct || how === 'forced' ? 3 : how === 'picked' ? 1.5 : 1) * 1000
       if (now - m.ts > limit) return drop('stale', `${Math.round((now - m.ts) / 1000)} s`)
 
       const test = this.status.test
@@ -828,10 +889,10 @@ export class Bot extends EventEmitter {
         this.status.counters.replies++
       } else this.status.counters.tests++
 
-      this.pacer.onReply(now, decision.trigger, m.login, b, this.chat.privileged ? 0 : this.status.room.slow)
+      this.pacer.onReply(now, decision.trigger, m.login, b, this.chat.privileged ? 0 : this.status.room.slow, { direct, stretch: this.status.flood === 'slower' ? 2 : 1 })
       if (this.demo) this.pacer.nextWindowAt = now + this.demo.gapMs
       // The demo cycles through a short script, so the same answer is meant to come round again.
-      if (!this.demo) this.recent.push(dedupeKey(written.text))
+      if (!this.demo && !quick) this.recent.push(dedupeKey(written.text))
       if (this.recent.length > 12) this.recent.shift()
       // Twitch does not echo a message back to its sender, so the app remembers its own lines.
       const mine: ChatMessage = { ...m, id: item.id, ts: now, login: this.status.login || 'you', name: this.status.login || 'you', text, color: '', mod: false, broadcaster: false, vip: false, sub: false, first: false, action: false, emoteOnly: false, self: true }

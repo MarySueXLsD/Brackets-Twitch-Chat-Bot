@@ -1,4 +1,4 @@
-import { Activity, Cpu, Github, PenLine, Settings as SettingsIcon, SlidersHorizontal, UserRound, type LucideIcon } from 'lucide-react'
+import { Activity, Cpu, Github, MessagesSquare, PenLine, Settings as SettingsIcon, SlidersHorizontal, UserRound, type LucideIcon } from 'lucide-react'
 import { AUTHOR } from '@shared/defaults'
 import { api } from '../api'
 import { useApp, useL, type View } from '../store'
@@ -9,6 +9,7 @@ const ITEMS: { view: View; icon: LucideIcon; ru: string; en: string }[] = [
   { view: 'monitor', icon: Activity, ru: 'Монитор', en: 'Monitor' },
   { view: 'style', icon: PenLine, ru: 'Стиль', en: 'Style' },
   { view: 'behavior', icon: SlidersHorizontal, ru: 'Поведение', en: 'Behavior' },
+  { view: 'messages', icon: MessagesSquare, ru: 'Сообщения', en: 'Messages' },
   { view: 'account', icon: UserRound, ru: 'Аккаунт', en: 'Account' },
   { view: 'engine', icon: Cpu, ru: 'Нейросеть', en: 'Model' },
   { view: 'settings', icon: SettingsIcon, ru: 'Настройки', en: 'Settings' }
@@ -38,7 +39,7 @@ export function Sidebar() {
           const active = view === it.view
           const Icon = it.icon
           return (
-            <li key={it.view} className={cn(i === 3 && 'mt-3 border-t border-line pt-3')}>
+            <li key={it.view} className={cn(it.view === 'account' && 'mt-3 border-t border-line pt-3')}>
               <button
                 type="button"
                 aria-current={active ? 'page' : undefined}

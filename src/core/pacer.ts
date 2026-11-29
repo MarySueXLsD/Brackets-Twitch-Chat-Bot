@@ -3,7 +3,7 @@
 // the caller passes the time in, so the rules can be tested on their own.
 import type { Behavior, ChatMessage, Decision, SkipReason, Trigger } from '../shared/types.ts'
 import { KNOWN_BOTS } from '../shared/defaults.ts'
-import { addressedTo, asksIfBot, containsBlocked, hasLink, isQuestion, isReaction, mentions, wordLetters } from './filters.ts'
+import { addressedTo, asksIfBot, containsBlocked, hasLink, isQuestion, isReaction, isSpammy, mentions, wordLetters } from './filters.ts'
 
 export interface PacerContext {
   now: number
@@ -18,10 +18,17 @@ export interface PacerContext {
   slow: number
   /** How many of the recent messages say the very same thing as this one. */
   repeats?: number
+  /** The chat is flooding, and what is done about it. */
+  flood?: 'off' | 'slower' | 'quiet'
+  /** A ready answer that is sent to every such message matches this one. */
+  quick?: boolean
+  /** Words whose capitals are emotes, not shouting. */
+  keepCase?: string[]
 }
 
 export function classify(msg: ChatMessage, b: Behavior, ownLogin: string): Trigger {
   if (ownLogin && (msg.replyTo?.login === ownLogin || mentions(msg.text, ownLogin, b.aliases))) return 'mention'
+  if (msg.first && b.firstTimers !== 'normal') return 'first'
   if (b.keywords.length && containsBlocked(msg.text, b.keywords)) return 'keyword'
   if (isQuestion(msg.text)) return 'question'
   if (msg.broadcaster) return 'streamer'
@@ -29,16 +36,28 @@ export function classify(msg: ChatMessage, b: Behavior, ownLogin: string): Trigg
 }
 
 /** Why this message is never answered, whatever the timing; undefined when it may be. */
-export function ineligible(msg: ChatMessage, b: Behavior, ownLogin: string, trigger: Trigger, repeats = 0): SkipReason | undefined {
+/** May this person get an answer at all, by their badges? The channel owner always may. */
+export function allowedAudience(msg: ChatMessage, a: Behavior['audience']): boolean {
+  if (msg.broadcaster) return true
+  if (a.mods && msg.mod) return true
+  if (a.vips && msg.vip) return true
+  if (a.subs && msg.sub) return true
+  return a.viewers && !msg.mod && !msg.vip && !msg.sub
+}
+
+export function ineligible(msg: ChatMessage, b: Behavior, ownLogin: string, trigger: Trigger, repeats = 0, keepCase: string[] = []): SkipReason | undefined {
   if (msg.self || (ownLogin && msg.login === ownLogin)) return 'self'
   if (KNOWN_BOTS.includes(msg.login) || b.ignoreUsers.includes(msg.login)) return 'ignored_user'
+  if (!allowedAudience(msg, b.audience)) return 'audience'
   // "!drops", "/me", ".timeout": bot commands. "..." is just someone trailing off.
   if (b.ignoreCommands && /^\s*(?:[!/]\S|\.[a-z])/i.test(msg.text)) return 'command'
   if (b.ignoreLinks && hasLink(msg.text)) return 'link'
   if (msg.emoteOnly) return 'emote_only'
   if (wordLetters(msg.text) < b.minChars) return 'short'
+  if (b.maxMsgChars > 0 && msg.text.length > b.maxMsgChars) return 'too_long'
   // The chat is chanting the same line ("67", a copypasta): joining in or answering it is noise.
-  if (repeats >= 2 && trigger !== 'mention') return 'copypaste'
+  if (b.chantRepeats > 0 && repeats >= b.chantRepeats && trigger !== 'mention') return 'copypaste'
+  if (b.skipSpam && trigger !== 'mention' && isSpammy(msg.text, keepCase)) return 'spam'
   if (containsBlocked(msg.text, b.blocked)) return 'blocked_word'
   if (asksIfBot(msg.text, trigger === 'mention')) return 'bot_question'
   if (b.skipDirected && trigger !== 'mention') {
@@ -46,6 +65,7 @@ export function ineligible(msg: ChatMessage, b: Behavior, ownLogin: string, trig
     const to = msg.replyTo?.login || addressedTo(msg.text)
     if (to && to !== ownLogin) return 'directed'
   }
+  if (!b.kinds.reactions && trigger !== 'mention' && isReaction(msg.text)) return 'reaction'
   return undefined
 }
 
@@ -55,6 +75,11 @@ export function ineligible(msg: ChatMessage, b: Behavior, ownLogin: string, trig
  * answers the first message that comes. Without it the reply would always go to the first message
  * after the pause, which reads as a machine.
  */
+/** Answered without waiting for the pause: a mention, a first-timer when set to "always", a ready answer marked "always". */
+export function isDirect(trigger: Trigger, b: Behavior, quickAlways = false): boolean {
+  return (trigger === 'mention' && b.replyToMentions) || (trigger === 'first' && b.firstTimers === 'always') || quickAlways
+}
+
 export function pickChance(perMin: number, spreadSec: number, boost: number): number {
   const expected = Math.max(1, (perMin * spreadSec) / 60)
   return Math.min(1, (1 / expected) * boost)
@@ -63,7 +88,9 @@ export function pickChance(perMin: number, spreadSec: number, boost: number): nu
 export class Pacer {
   /** The pause after the last reply ends at this moment. 0: nothing sent yet, ready at once. */
   nextWindowAt = 0
-  private lastMentionReplyAt = -Infinity
+  /** The last answer to a mention, and the last other answer given without waiting for the pause (a first-timer, a ready answer). Kept apart so a welcome does not cost someone who calls you by name their answer. */
+  private lastMentionAt = -Infinity
+  private lastDirectAt = -Infinity
   private sent: number[] = []
   private perUser = new Map<string, number>()
   private rng: () => number
@@ -74,7 +101,8 @@ export class Pacer {
 
   reset(): void {
     this.nextWindowAt = 0
-    this.lastMentionReplyAt = -Infinity
+    this.lastMentionAt = -Infinity
+    this.lastDirectAt = -Infinity
     this.sent = []
     this.perUser.clear()
   }
@@ -89,43 +117,50 @@ export class Pacer {
     const trigger = classify(msg, b, c.ownLogin)
     const no = (reason: SkipReason, chance?: number): Decision => ({ reply: false, trigger, reason, ...(chance === undefined ? {} : { chance }) })
 
-    const blocked = ineligible(msg, b, c.ownLogin, trigger, c.repeats ?? 0)
+    const blocked = ineligible(msg, b, c.ownLogin, trigger, c.repeats ?? 0, c.keepCase ?? [])
     if (blocked) return no(blocked)
     if (c.paused) return no('paused')
     if (c.busy) return no('busy')
     if (this.sentLastHour(c.now) >= b.maxPerHour) return no('hour_cap')
 
-    const lastToUser = this.perUser.get(msg.login)
     const mention = trigger === 'mention' && b.replyToMentions
+    // While the chat floods, only being called by name gets through, if even that.
+    if (c.flood === 'quiet' && !(mention && b.floodMentions)) return no('flood')
+
+    const lastToUser = this.perUser.get(msg.login)
+    const direct = isDirect(trigger, b, c.quick === true)
     // Someone who calls you by name twice in a row still gets a short breather, not the full one.
-    const userGap = (mention ? Math.min(b.userCooldownSec, b.mentionGapSec) : b.userCooldownSec) * 1000
+    const userGap = (direct ? Math.min(b.userCooldownSec, b.mentionGapSec) : b.userCooldownSec) * 1000
     if (lastToUser !== undefined && c.now - lastToUser < userGap) return no('user_cooldown')
 
-    if (mention) {
+    if (direct) {
       const gap = Math.max(b.mentionGapSec, c.slow) * 1000
-      if (c.now - this.lastMentionReplyAt < gap) return no('mention_cooldown')
+      if (c.now - (trigger === 'mention' ? this.lastMentionAt : this.lastDirectAt) < gap) return no('mention_cooldown')
       return { reply: true, trigger, chance: 1 }
     }
 
     if (c.now < this.nextWindowAt) return no('cooldown')
     // A laugh or a one-word reaction can be answered, but a message with something in it is the better pick.
-    const boost = trigger === 'question' ? b.questionBoost : trigger === 'keyword' ? b.keywordBoost : trigger === 'streamer' ? b.streamerBoost : isReaction(msg.text) ? 0.5 : 1
+    const boost = trigger === 'question' ? b.questionBoost : trigger === 'keyword' ? b.keywordBoost : trigger === 'streamer' ? b.streamerBoost : trigger === 'first' ? 3 : isReaction(msg.text) ? 0.5 : 1
     const chance = pickChance(c.perMin, b.spreadSec, boost)
     return this.rng() < chance ? { reply: true, trigger, chance } : no('chance', chance)
   }
 
   /** A reply went out (or would have, in test mode): start the next pause. */
-  onReply(now: number, trigger: Trigger, login: string, b: Behavior, slow = 0): void {
+  onReply(now: number, trigger: Trigger, login: string, b: Behavior, slow = 0, o: { direct?: boolean; stretch?: number } = {}): void {
+    const direct = o.direct ?? trigger === 'mention'
+    const stretch = o.stretch ?? 1
     this.sent.push(now)
     this.perUser.set(login, now)
     if (this.perUser.size > 500) {
       for (const [user, t] of this.perUser) if (now - t > 3_600_000) this.perUser.delete(user)
     }
-    if (trigger === 'mention') this.lastMentionReplyAt = now
-    const min = Math.max(b.minGapSec, slow)
-    const max = Math.max(b.maxGapSec, min)
+    if (direct && trigger === 'mention') this.lastMentionAt = now
+    else if (direct) this.lastDirectAt = now
+    const min = Math.max(b.minGapSec * stretch, slow)
+    const max = Math.max(b.maxGapSec * stretch, min)
     // Answering a mention does not buy a full pause, but two messages in a row would look odd.
-    const gap = trigger === 'mention' ? Math.min(min, 20) : min + this.rng() * (max - min)
+    const gap = direct ? Math.min(min, 20) : min + this.rng() * (max - min)
     this.nextWindowAt = Math.max(this.nextWindowAt, now + gap * 1000)
   }
 

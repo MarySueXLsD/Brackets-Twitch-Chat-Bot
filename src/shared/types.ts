@@ -32,7 +32,8 @@ export interface ChatMessage {
   self?: boolean
 }
 
-export type Trigger = 'mention' | 'question' | 'keyword' | 'streamer' | 'chat'
+/** first: the person's first message in this channel (when first-timers are set to be answered sooner). */
+export type Trigger = 'mention' | 'first' | 'question' | 'keyword' | 'streamer' | 'chat'
 
 export type SkipReason =
   | 'self'
@@ -42,6 +43,11 @@ export type SkipReason =
   | 'short'
   | 'emote_only'
   | 'copypaste'
+  | 'spam'
+  | 'too_long'
+  | 'audience'
+  | 'reaction'
+  | 'flood'
   | 'bot_question'
   | 'blocked_word'
   | 'directed'
@@ -151,6 +157,8 @@ export interface BotStatus {
   /** Replies are held until this moment (0: not held). */
   pausedUntil: number
   pauseReason?: PauseReason
+  /** The chat is flooding: off, or what is done about it (longer pauses, or waiting it out). */
+  flood: 'off' | 'slower' | 'quiet'
   job: Job | null
   llm: { lastVia: string; lastMs: number; avgMs: number; errors: number; lastError: string }
 }
@@ -194,11 +202,36 @@ export interface Persona {
   /** Emotes it may use. Their capital letters are kept. */
   emotes: string[]
   typos: 0 | 1 | 2
+  /** More instructions of the person's own, added to the built-in ones. */
+  extra: string
   useCustomPrompt: boolean
   customPrompt: string
   /** Collect what the person types in chat themself as more examples. */
   learnFromMe: boolean
   learned: string[]
+}
+
+/** An answer written by the person, sent without asking the model. */
+export interface QuickReply {
+  id: string
+  on: boolean
+  /** A message that has one of these words (or a word starting with one) gets this answer. */
+  words: string[]
+  /** One of these is sent, at random. {name} is the viewer's name. */
+  replies: string[]
+  /** Answer every such message, without waiting for the pause (the per-person limit still holds). */
+  always: boolean
+}
+
+/** The kinds of message the model may choose to answer. */
+export interface Kinds {
+  praise: boolean
+  greetings: boolean
+  goodbyes: boolean
+  questions: boolean
+  jokes: boolean
+  /** A laugh or a one-word reaction. */
+  reactions: boolean
 }
 
 export type PresetId = 'rare' | 'normal' | 'active' | 'turbo'
@@ -223,6 +256,28 @@ export interface Behavior {
   keywordBoost: number
   /** Other names people call you by in chat. */
   aliases: string[]
+  /** The kinds of message the model may choose (when it chooses). */
+  kinds: Kinds
+  /** The person's own words added to the instructions for choosing. */
+  pickRules: string
+  /** Who may get an answer, by their badges. A person with any allowed badge counts. */
+  audience: { viewers: boolean; subs: boolean; vips: boolean; mods: boolean }
+  /** Someone's very first message in the channel: like any other, sooner, or always answered. */
+  firstTimers: 'normal' | 'sooner' | 'always'
+  /** Answers written by hand, sent without the model. */
+  quick: QuickReply[]
+  /** What to do while the chat floods: carry on, take longer pauses, or wait until it calms down. */
+  flood: 'keep' | 'slower' | 'quiet'
+  /** Messages a minute from which the chat counts as flooding. */
+  floodPerMin: number
+  /** While the chat floods, still answer people who call you by name. */
+  floodMentions: boolean
+  /** How many copies of one line make it a chant that is left alone. 0: never skip. */
+  chantRepeats: number
+  /** Skip shouting in capitals and floods of one letter or one word. */
+  skipSpam: boolean
+  /** Skip messages longer than this many characters. 0: no limit. */
+  maxMsgChars: number
   /** Leave alone messages that are addressed to someone else. */
   skipDirected: boolean
   ignoreUsers: string[]

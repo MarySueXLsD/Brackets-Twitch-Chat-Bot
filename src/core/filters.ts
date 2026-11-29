@@ -276,3 +276,50 @@ export function addBrackets(text: string, chance: number, rng: () => number = Ma
   const tail = roll < 0.62 ? ')' : roll < 0.92 ? '))' : ')))'
   return text.replace(/[.!\s]+$/, '') + tail
 }
+
+/**
+ * Shouting and flooding: a message mostly in capitals, one letter held down ("аааааааааа"), or the
+ * same word over and over. Emotes in their usual spelling (KEKW, catJAM) do not count as shouting.
+ */
+export function isSpammy(text: string, keepCase: string[] = []): boolean {
+  if (/(\p{L})\1{7,}/iu.test(text)) return true
+  const tokens = text.split(/\s+/).filter(Boolean)
+  if (tokens.length >= 4) {
+    const counts = new Map<string, number>()
+    for (const t of tokens) counts.set(t.toLowerCase(), (counts.get(t.toLowerCase()) ?? 0) + 1)
+    const most = Math.max(...counts.values())
+    if (most >= 4 && most / tokens.length >= 0.6) return true
+  }
+  const keep = new Set(keepCase)
+  let upper = 0
+  let letters = 0
+  for (const t of tokens) {
+    if (keep.has(t) || /^[A-Za-z]+[A-Z][a-z]|^[a-z]+[A-Z]/.test(t)) continue
+    for (const ch of t) {
+      if (!/\p{L}/u.test(ch)) continue
+      letters++
+      if (ch !== ch.toLowerCase()) upper++
+    }
+  }
+  return letters >= 12 && upper / letters > 0.7
+}
+
+/** Does the text have this word, or a word that starts with it? "привет" finds "приветик", "hi" does not find "this". */
+export function hasWord(text: string, word: string): boolean {
+  const w = word.trim().toLowerCase()
+  if (!w) return false
+  const escaped = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}`, 'iu').test(text)
+}
+
+/** The first switched-on ready answer whose words the message has. */
+export function findQuick<T extends { on: boolean; words: string[]; replies: string[] }>(text: string, rules: T[]): T | undefined {
+  return rules.find((r) => r.on && r.replies.length > 0 && r.words.some((w) => hasWord(text, w)))
+}
+
+/** One of the rule's answers, not the one used last time when there is a choice, with {name} filled in. */
+export function quickText(replies: string[], name: string, channel: string, last = '', rng: () => number = Math.random): { line: string; text: string } {
+  const pool = replies.length > 1 ? replies.filter((r) => r !== last) : replies
+  const line = pool[Math.floor(rng() * pool.length)] ?? ''
+  return { line, text: line.replace(/\{name\}/gi, name).replace(/\{channel\}/gi, channel).trim() }
+}

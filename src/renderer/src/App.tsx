@@ -7,6 +7,7 @@ import { useApp, useLang } from './store'
 import { Account } from './views/Account'
 import { Behavior } from './views/Behavior'
 import { Engine } from './views/Engine'
+import { Messages } from './views/Messages'
 import { Monitor } from './views/Monitor'
 import { SettingsView } from './views/Settings'
 import { Style } from './views/Style'
@@ -62,6 +63,7 @@ export function App() {
             {view === 'monitor' && <Monitor />}
             {view === 'style' && <Style />}
             {view === 'behavior' && <Behavior />}
+            {view === 'messages' && <Messages />}
             {view === 'account' && <Account />}
             {view === 'engine' && <Engine />}
             {view === 'settings' && <SettingsView />}

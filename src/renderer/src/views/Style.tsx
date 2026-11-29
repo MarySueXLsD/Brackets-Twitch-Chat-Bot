@@ -189,6 +189,17 @@ export function Style() {
             </Field>
           </Section>
 
+          <Section title={l('Ещё правила', 'More rules')} description={l('Что добавить к инструкции нейросети, не переписывая её целиком.', 'What to add to the model’s instructions without rewriting them all.')}>
+            <TextArea
+              ariaLabel={l('Ещё правила', 'More rules')}
+              rows={3}
+              value={p.extra}
+              onCommit={(extra) => set({ extra })}
+              placeholder={l('например: зрителей зовёшь «котики»; на похвалу иногда отвечаешь «вы лучшие)»', 'for example: you call your viewers "frogs"; praise sometimes gets "you are the best)"')}
+            />
+            <p className="mt-1.5 text-[0.82rem] leading-relaxed text-text-3">{p.useCustomPrompt ? l('Сейчас включён свой промпт ниже, и эти правила не используются.', 'Your own prompt below is on, so these rules are not used.') : l('Действуют вместе со всем, что выше на странице.', 'They apply together with everything above on this page.')}</p>
+          </Section>
+
           <Section title={l('Свой промпт', 'Your own prompt')} description={l('Для тех, кто хочет написать инструкцию нейросети целиком сам.', 'For those who want to write the whole instruction for the model themselves.')}>
             <Switch checked={p.useCustomPrompt} onChange={(useCustomPrompt) => set({ useCustomPrompt })} label={l('Использовать свой промпт', 'Use my own prompt')} description={l('Заменяет всё, что выше на этой странице, кроме скобок, строчных букв и других правок готового ответа.', 'Replaces everything above on this page, except the brackets, lowercase and the other touches made to the finished reply.')} />
             {p.useCustomPrompt && (

@@ -5,6 +5,8 @@ export const API_CHANNELS = {
     get: 'settings:get',
     set: 'settings:set',
     reset: 'settings:reset',
+    exportFile: 'settings:export',
+    importFile: 'settings:import',
     onChanged: 'settings:changed'
   },
   bot: {

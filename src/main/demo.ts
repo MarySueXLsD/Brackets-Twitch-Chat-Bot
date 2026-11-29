@@ -23,6 +23,8 @@ interface Line {
   /** Answers the scripted model gives to this line, used in turn. */
   replies?: string[]
   trigger?: Trigger
+  /** The viewer's first message in the channel. */
+  first?: boolean
 }
 
 interface Script {
@@ -103,7 +105,7 @@ const SCRIPTS: Record<Lang, Script> = {
       { who: 'kettlecorn', text: 'how are you doing today?', replies: ['pretty good, thanks for asking)', 'good, better with you all here)'] },
       { who: 'void_frog', text: 'you are the reason i started drawing', replies: ['that is the best thing to hear)', 'ok that made my day)'] },
       { who: 'okaywren', text: 'gotta go, thanks for the stream!', replies: ['thanks for coming, see you)', 'bye, thanks for stopping by)'] },
-      { who: 'lumenize', text: 'first time here and i love it already', replies: ['welcome, stay as long as you like)', 'welcome in, happy you found us)'] }
+      { who: 'lumenize', text: 'first time here and i love it already', replies: ['welcome, stay as long as you like)', 'welcome in, happy you found us)'], first: true }
     ],
     generic: ['lol fair)', 'honestly same', 'wait really? did not know that)']
   },
@@ -159,7 +161,7 @@ const SCRIPTS: Record<Lang, Script> = {
       { who: 'kettlecorn', text: 'как дела сегодня?', replies: ['да норм, спасибо что спросили)', 'хорошо, с вами ещё лучше)'] },
       { who: 'void_frog', text: 'из-за тебя начал рисовать пиксель-арт', replies: ['это лучшее что можно услышать)', 'ну всё, день удался)'] },
       { who: 'okaywren', text: 'мне пора, спасибо за стрим!', replies: ['спасибо что зашли, до встречи)', 'пока, спасибо что заглянули)'] },
-      { who: 'lumenize', text: 'первый раз тут, уже нравится', replies: ['добро пожаловать, оставайся)', 'добро пожаловать, тут все свои)'] }
+      { who: 'lumenize', text: 'первый раз тут, уже нравится', replies: ['добро пожаловать, оставайся)', 'добро пожаловать, тут все свои)'], first: true }
     ],
     generic: ['ахах ну да)', 'жиза', 'а че реально? не знал)']
   }
@@ -213,9 +215,9 @@ class DemoChat extends EventEmitter<ChatEvents> {
     this.emit('state', state)
   }
 
-  message(who: string, text: string, ts = Date.now()): ChatMessage {
+  message(who: string, text: string, ts = Date.now(), first = false): ChatMessage {
     const v = VIEWERS.find((x) => x.login === who) ?? VIEWERS[0]
-    return { id: randomUUID(), ts, channel: this.script.channel, login: v.login, name: v.login, color: v.color, text, mod: false, broadcaster: Boolean(v.streamer), vip: false, sub: false, first: false, action: false, emoteOnly: false }
+    return { id: randomUUID(), ts, channel: this.script.channel, login: v.login, name: v.login, color: v.color, text, mod: false, broadcaster: Boolean(v.streamer), vip: false, sub: false, first, action: false, emoteOnly: false }
   }
 
   /** Someone from the crowd saying something from the pool; never the same person or line twice running. */
@@ -257,7 +259,7 @@ class DemoChat extends EventEmitter<ChatEvents> {
       if (Date.now() >= due()) {
         const line = this.script.keys[key % this.script.keys.length]
         key++
-        this.emit('message', this.message(line.who, line.text))
+        this.emit('message', this.message(line.who, line.text, Date.now(), line.first === true))
       } else this.emit('message', this.filler())
       this.timers = this.timers.slice(-4)
       this.timers.push(setTimeout(tick, this.gap()))
@@ -375,7 +377,7 @@ export function createDemo(lang: Lang): Demo {
     let p = 0
     while (t < now - 900) {
       const key = p < past.length && t >= past[p].at ? past[p++] : null
-      const m = key ? chat.message(key.line.who, key.line.text, t) : chat.filler(t)
+      const m = key ? chat.message(key.line.who, key.line.text, t, key.line.first === true) : chat.filler(t)
       seen++
       beats.push({ t, k: 'm', w: weight(m.text) })
       if (now - t < 60000) arrivals.push(t)

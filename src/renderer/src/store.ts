@@ -4,8 +4,8 @@ import { merge } from '@shared/defaults'
 import type { AppInfo, AuthStatus, Beat, BotStatus, DecisionEntry, DeepPartial, FeedItem, Lang, ReplyItem, RouterStatus, Settings } from '@shared/types'
 import { api } from './api'
 
-export type View = 'monitor' | 'style' | 'behavior' | 'account' | 'engine' | 'settings'
-export const VIEWS: View[] = ['monitor', 'style', 'behavior', 'account', 'engine', 'settings']
+export type View = 'monitor' | 'style' | 'behavior' | 'messages' | 'account' | 'engine' | 'settings'
+export const VIEWS: View[] = ['monitor', 'style', 'behavior', 'messages', 'account', 'engine', 'settings']
 
 const FEED_MAX = 400
 const REPLIES_MAX = 100

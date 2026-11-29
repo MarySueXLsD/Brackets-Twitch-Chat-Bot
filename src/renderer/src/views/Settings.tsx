@@ -1,9 +1,55 @@
-import { Check, FolderOpen } from 'lucide-react'
+import { useState } from 'react'
+import { Check, Download, FolderOpen, Upload } from 'lucide-react'
 import { AUTHOR } from '@shared/defaults'
 import { BRAND_PREVIEW, THEMES, type ThemeDef } from '@shared/themes'
 import { api } from '../api'
 import { Button, cn, ExternalLink, Field, Page, PageHeader, Section, Segmented, Switch } from '../components/ui'
 import { useApp, useL } from '../store'
+
+/** Save the settings to a file and load them back: for a second computer, a friend, or a backup. */
+function SettingsFile({ l }: { l: (ru: string, en: string) => string }) {
+  const [said, setSaid] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null)
+  const run = (fn: () => Promise<void>): void => {
+    setSaid(null)
+    fn().catch((e: unknown) => setSaid({ tone: 'error', text: l('Не получилось: ', 'That did not work: ') + String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '') }))
+  }
+  return (
+    <div className="mt-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          variant="outline"
+          onClick={() =>
+            run(async () => {
+              const path = await api.settings.exportFile()
+              if (path) setSaid({ tone: 'ok', text: l(`Сохранено: ${path}`, `Saved: ${path}`) })
+            })
+          }
+        >
+          <Download size={15} aria-hidden />
+          {l('Сохранить настройки в файл', 'Save settings to a file')}
+        </Button>
+        <Button
+          variant="outline"
+          onClick={() =>
+            run(async () => {
+              const s = await api.settings.importFile()
+              if (s) {
+                useApp.setState({ settings: s })
+                setSaid({ tone: 'ok', text: l('Настройки загружены', 'Settings loaded') })
+              }
+            })
+          }
+        >
+          <Upload size={15} aria-hidden />
+          {l('Загрузить из файла', 'Load from a file')}
+        </Button>
+      </div>
+      <p className={cn('mt-2 text-[0.84rem] leading-relaxed', said ? (said.tone === 'ok' ? 'selectable text-ok' : 'text-danger') : 'text-text-3')}>
+        {said ? said.text : l('В файл попадают стиль, правила, готовые ответы и оформление. Вход в Twitch и ключи нейросетей туда не попадают.', 'The file holds the style, the rules, the ready answers and the look. The Twitch sign-in and the model keys are left out.')}
+      </p>
+    </div>
+  )
+}
 
 /** A theme shown as a tiny copy of the window: sidebar, a few chat lines, a reply, the playhead. */
 function ThemeCard({ theme, active, dark, name, onPick }: { theme: ThemeDef; active: boolean; dark: boolean; name: string; onPick: () => void }) {
@@ -95,6 +141,7 @@ export function SettingsView() {
             {l('Открыть папку', 'Open the folder')}
           </Button>
         </div>
+        <SettingsFile l={l} />
       </Section>
 
       <Section title={l('О программе', 'About')}>

@@ -1,7 +1,6 @@
 import { Check, RotateCcw } from 'lucide-react'
-import { PRESETS } from '@shared/defaults'
+import { DEFAULT_SETTINGS, PRESETS } from '@shared/defaults'
 import type { Behavior as BehaviorSettings, PresetId } from '@shared/types'
-import { api } from '../api'
 import { Button, cn, Field, Page, PageHeader, SECONDS, Section, Segmented, Slider, StepSlider, Switch, TagInput } from '../components/ui'
 import { useApp, useL } from '../store'
 
@@ -25,6 +24,10 @@ const PRESET_INFO: { id: PresetId; color: string; ru: string; en: string; ruText
   { id: 'turbo', color: '#ff7a7a', ru: 'Жёстко', en: 'Full on', ruText: 'Пишет очень часто. В тихом чате это заметят, модераторы тоже.', enText: 'Writes very often. A quiet chat will notice, and so will the moderators.' }
 ]
 
+/** What this page sets. Reset puts these back; the Messages page has its own. */
+const KEYS = ['preset', 'minGapSec', 'maxGapSec', 'maxPerHour', 'spreadSec', 'smartPick', 'replyToMentions', 'mentionGapSec', 'questionBoost', 'streamerBoost', 'keywords', 'keywordBoost', 'aliases', 'replyMode', 'contextSize', 'maxChars', 'typing', 'maxStaleSec', 'blocked', 'pauseWhenITalkMin', 'autoStopHours', 'onlyWhenLive', 'test'] as const satisfies readonly (keyof BehaviorSettings)[]
+const defaults = (): Partial<BehaviorSettings> => Object.fromEntries(KEYS.map((k) => [k, structuredClone(DEFAULT_SETTINGS.behavior[k])])) as Partial<BehaviorSettings>
+
 export function Behavior() {
   const l = useL()
   const b = useApp((s) => s.settings!.behavior)
@@ -37,8 +40,8 @@ export function Behavior() {
 
   return (
     <Page>
-      <PageHeader title={l('Поведение', 'Behavior')} description={l('Когда отвечать, кому и как быстро. Всё применяется сразу, перезапуск не нужен.', 'When to answer, whom, and how fast. Everything applies at once; no restart is needed.')}>
-        <Button variant="ghost" size="sm" onClick={() => void api.settings.reset('behavior').then((s) => useApp.setState({ settings: s }))}>
+      <PageHeader title={l('Поведение', 'Behavior')} description={l('Как часто отвечать, как быстро и каким видом. На что отвечать и кому — на странице «Сообщения». Всё применяется сразу.', 'How often to answer, how fast and in what form. What to answer and whom is on the Messages page. Everything applies at once.')}>
+        <Button variant="ghost" size="sm" onClick={() => set(defaults())}>
           <RotateCcw size={14} aria-hidden />
           {l('Вернуть как было', 'Reset')}
         </Button>
@@ -114,17 +117,6 @@ export function Behavior() {
           <TagInput ariaLabel={l('Любимые темы', 'Favourite topics')} values={b.keywords} onChange={(keywords) => set({ keywords })} placeholder={l('слово и Enter', 'a word, then Enter')} />
         </Field>
         {b.keywords.length > 0 && <Slider label={l('Сообщения на эти темы', 'Messages on these topics')} value={b.keywordBoost} min={1} max={5} step={0.5} onChange={(keywordBoost) => set({ keywordBoost })} format={times} />}
-      </Section>
-
-      <Section title={l('Что пропускать', 'What to leave alone')} description={l('Известные чат-боты (Nightbot, StreamElements и другие) пропускаются всегда.', 'Well-known chat bots (Nightbot, StreamElements and others) are always skipped.')}>
-        <Switch checked={b.skipDirected} onChange={(skipDirected) => set({ skipDirected })} label={l('Чужие разговоры', 'Other people’s conversations')} description={l('Сообщения, которые начинаются с @другого_ника, и ответы другим людям.', 'Messages that open with @someone_else, and replies to other people.')} />
-        <Switch checked={b.ignoreCommands} onChange={(ignoreCommands) => set({ ignoreCommands })} label={l('Команды', 'Commands')} description={l('Всё, что начинается с «!» или «/».', 'Anything that starts with "!" or "/".')} />
-        <Switch checked={b.ignoreLinks} onChange={(ignoreLinks) => set({ ignoreLinks })} label={l('Сообщения со ссылками', 'Messages with links')} />
-        <Field label={l('Кому не отвечать', 'People not to answer')}>
-          <TagInput ariaLabel={l('Кому не отвечать', 'People not to answer')} values={b.ignoreUsers} onChange={(ignoreUsers) => set({ ignoreUsers })} placeholder={l('ник и Enter', 'a name, then Enter')} />
-        </Field>
-        <Slider label={l('Одному и тому же человеку не чаще, чем раз в', 'The same person no more often than every')} value={b.userCooldownSec} min={0} max={900} step={10} onChange={(userCooldownSec) => set({ userCooldownSec })} format={(v) => (v === 0 ? l('без ограничения', 'no limit') : span(v, l))} />
-        <Slider label={l('Самое короткое сообщение, на которое стоит отвечать', 'The shortest message worth answering')} value={b.minChars} min={1} max={20} onChange={(minChars) => set({ minChars })} format={(v) => l(`${v} букв`, `${v} letters`)} />
       </Section>
 
       <Section title={l('Как отвечать', 'How to answer')}>

@@ -1,7 +1,7 @@
 {
   "name": "brackets-twitch-chat-bot",
   "productName": "Brackets",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Brackets — a Twitch chat bot that answers in your own manner, with a launcher to watch it work. The FreeLLMAPI router is built in.",
   "main": "./out/main/index.js",
   "author": {

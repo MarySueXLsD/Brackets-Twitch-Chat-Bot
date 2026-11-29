@@ -6,6 +6,8 @@
 //   BRACKETS_SHOTS_VIEWS=monitor    only these pages (comma-separated); default: all of them
 //   BRACKETS_SHOTS_DASHBOARD=1      also open the FreeLLMAPI dashboard and save a picture of it
 //   BRACKETS_SHOTS_TOUR=1           with --demo: the full set for the README
+//   BRACKETS_SHOTS_SCROLL=1         also the rest of each long page, a screen at a time
+//   BRACKETS_SHOTS_PATCH='{...}'    settings to lay on before anything is captured
 //   BRACKETS_SHOTS_FRAMES=14        with --demo: this many seconds of frames, ten a second, into
 //                                   <folder>/frames, for scripts/make-preview.mjs to turn into a GIF
 //
@@ -15,7 +17,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
-const ALL = ['monitor', 'style', 'behavior', 'account', 'engine', 'settings']
+const ALL = ['monitor', 'style', 'behavior', 'messages', 'account', 'engine', 'settings']
 
 export interface ShotHooks {
   start: () => Promise<void>
@@ -51,6 +53,12 @@ export async function takeShots(win: BrowserWindow, hooks: ShotHooks): Promise<v
     win.show()
     await sleep(1500)
 
+    // BRACKETS_SHOTS_PATCH='{"behavior":{...}}': settings to lay on first, to picture or try a particular setup.
+    if (process.env.BRACKETS_SHOTS_PATCH) {
+      await set(JSON.parse(process.env.BRACKETS_SHOTS_PATCH))
+      await sleep(300)
+    }
+
     if (frames > 0) {
       // A short film of the monitor at work: the chat running, one reply written and sent.
       mkdirSync(path.join(dir, 'frames'), { recursive: true })
@@ -85,6 +93,8 @@ export async function takeShots(win: BrowserWindow, hooks: ShotHooks): Promise<v
       await shot('style')
       await go('behavior')
       await shot('behavior')
+      await go('messages')
+      await shot('messages')
       hooks.authStage?.('device')
       await go('account')
       await shot('account')
@@ -112,6 +122,14 @@ export async function takeShots(win: BrowserWindow, hooks: ShotHooks): Promise<v
       for (const view of views) {
         await go(view)
         await shot(view)
+        // BRACKETS_SHOTS_SCROLL=1: the rest of a long page too, one screen at a time (view-2, view-3, ...).
+        if (!process.env.BRACKETS_SHOTS_SCROLL) continue
+        for (let part = 2; part < 8; part++) {
+          const moved = await js(`(() => { const el = [...document.querySelectorAll('main *')].find((e) => e.scrollHeight > e.clientHeight + 20 && getComputedStyle(e).overflowY !== 'visible'); if (!el) return false; const before = el.scrollTop; el.scrollTop += el.clientHeight - 80; return el.scrollTop > before })()`)
+          if (!moved) break
+          await sleep(300)
+          await shot(`${view}-${part}`)
+        }
       }
     }
 

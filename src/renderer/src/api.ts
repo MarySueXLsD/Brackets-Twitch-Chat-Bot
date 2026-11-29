@@ -8,6 +8,10 @@ export interface Bridge {
     get(): Promise<Settings>
     set(patch: DeepPartial<Settings>): Promise<Settings>
     reset(section: 'persona' | 'behavior' | 'llm'): Promise<Settings>
+    /** Save the settings to a file the person picks. Resolves to the path, or '' when cancelled. */
+    exportFile(): Promise<string>
+    /** Load settings from a file the person picks. Resolves to the new settings, or null when cancelled. */
+    importFile(): Promise<Settings | null>
     onChanged(cb: (s: Settings) => void): Off
   }
   bot: {
