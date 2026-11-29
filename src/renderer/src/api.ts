@@ -1,5 +1,5 @@
 // The typed face of the bridge that src/preload/index.ts puts on window.brackets.
-import type { AppInfo, AuthStatus, BotEvent, BotSnapshot, DeepPartial, LlmSample, RouterKey, RouterProvider, RouterStatus, Settings } from '@shared/types'
+import type { UpdateStatus, AppInfo, AuthStatus, BotEvent, BotSnapshot, DeepPartial, LlmSample, RouterKey, RouterProvider, RouterStatus, Settings } from '@shared/types'
 
 type Off = () => void
 
@@ -48,6 +48,12 @@ export interface Bridge {
     prompt(message: string): Promise<{ system: string; user: string }>
     setCustomKey(key: string): Promise<void>
     hasCustomKey(): Promise<boolean>
+  }
+  update: {
+    status(): Promise<UpdateStatus>
+    check(): Promise<UpdateStatus>
+    install(): Promise<UpdateStatus>
+    onStatus(cb: (s: UpdateStatus) => void): Off
   }
   app: {
     info(): Promise<AppInfo>

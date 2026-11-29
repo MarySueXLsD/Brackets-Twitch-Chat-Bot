@@ -2,6 +2,9 @@ import type { Behavior, Kinds, Lang, Persona, PresetId, QuickReply, Settings } f
 
 export const APP_NAME = 'Brackets'
 
+/** Where the code and the releases live. New versions are looked for here. */
+export const REPO = 'MarySueXLsD/Brackets-Twitch-Chat-Bot'
+
 /** Who made it. Shown in the sidebar and under Settings → About. */
 export const AUTHOR = {
   name: 'MarySue',
@@ -85,6 +88,7 @@ export const DEFAULT_SETTINGS: Settings = {
     startHidden: false,
     launchAtLogin: false,
     autoStart: false,
+    checkUpdates: true,
     stripMin: 5,
     welcomed: false
   },
@@ -289,6 +293,7 @@ export function sanitizeSettings(input: unknown): Settings {
   if (!['auto', 'ru', 'en'].includes(s.ui.lang)) s.ui.lang = 'auto'
   if (!['system', 'light', 'dark'].includes(s.ui.scheme)) s.ui.scheme = 'dark'
   if (![2, 5, 15].includes(s.ui.stripMin)) s.ui.stripMin = 5
+  s.ui.checkUpdates = s.ui.checkUpdates !== false
   s.v = 1
   return s
 }

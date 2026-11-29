@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { COMMON_EMOTES } from '@shared/defaults'
 import type { AuthStatus, Behavior, BotEvent, BotSnapshot, BotStatus, Beat, ChatMessage, Decision, DecisionEntry, DropReason, FeedItem, Job, Lang, LlmSample, PauseReason, ReplyItem, Role, SkipReason, Trigger } from '@shared/types'
 import { normalizeChannel } from '@core/irc'
-import { addBrackets, dedupeKey, findQuick, hasLink, isReaction, quickText, sanitizeReply, wordLetters } from '@core/filters'
+import { addBrackets, dedupeKey, finalFromThinking, findQuick, hasLink, isReaction, quickText, sanitizeReply, wordLetters } from '@core/filters'
 import { ineligible, classify, isDirect, Pacer, typingDelay } from '@core/pacer'
 import { buildPrompt, detectLang, type ChatPrompt, type PromptLine } from '@core/persona'
 import { buildPickPrompt, parsePick } from '@core/picker'
@@ -356,6 +356,18 @@ export class Bot extends EventEmitter {
     if (reason) this.note('info', reason.ru, reason.en)
     else if (wasRunning) this.note('info', 'Остановлено', 'Stopped')
     this.pushStatus()
+  }
+
+  /**
+   * The sign-in changed while running. A guest who signs in (or a switch to another account) must
+   * reconnect under that account, or it stays a guest that can only test. A renewed token for the
+   * same account changes nothing here.
+   */
+  accountChanged(a: AuthStatus): void {
+    // While starting, the token is being fetched (and maybe renewed, which also says "changed").
+    if (this.status.state !== 'running') return
+    const login = a.signedIn && a.canChat ? a.login : ''
+    if (login && login !== this.status.login) void this.restart()
   }
 
   async restart(): Promise<void> {
@@ -784,11 +796,14 @@ export class Bot extends EventEmitter {
     const at = this.endpoint()
     if (!at) return { ok: false, reason: 'llm_error', detail: 'The model is not ready', raw: '', via: '', ms: 0 }
     let last: { reason: DropReason; detail: string; raw: string; via: string; ms: number } = { reason: 'empty', detail: '', raw: '', via: '', ms: 0 }
+    // A model that thought out loud and ran out of room before its answer gets more room the second
+    // time, so it can finish and the answer can be taken from the end (see finalFromThinking).
+    let roomy = false
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const res = await this.model({ ...at, system: prompt.system + NO_THINK, user: prompt.user, temperature: Math.min(2, s.llm.temperature + attempt * 0.15), maxTokens: s.llm.maxTokens, timeoutMs: s.llm.timeoutSec * 1000, ...(prompt.target === undefined ? {} : { target: prompt.target }) })
+        const res = await this.model({ ...at, system: prompt.system + NO_THINK, user: prompt.user, temperature: Math.min(2, s.llm.temperature + attempt * 0.15), maxTokens: roomy ? Math.max(s.llm.maxTokens, 1500) : s.llm.maxTokens, timeoutMs: s.llm.timeoutSec * 1000, ...(prompt.target === undefined ? {} : { target: prompt.target }) })
         this.track(res)
-        const clean = sanitizeReply(res.text, {
+        const opts = {
           maxChars: s.behavior.maxChars,
           lowercase: s.persona.lowercase,
           noPeriod: s.persona.noPeriod,
@@ -798,8 +813,13 @@ export class Bot extends EventEmitter {
           ownLogin: this.status.login,
           lang: prompt.lang,
           ...(prompt.target && prompt.from ? { target: { name: prompt.from, text: prompt.target } } : {})
-        })
+        }
+        let clean = sanitizeReply(res.text, opts)
+        // Some servers send the thinking apart from the answer, and an answer cut short is empty.
+        const fromReasoning = !clean.ok && (clean.reason === 'empty' || clean.reason === 'thinking') && res.reasoning ? finalFromThinking(res.reasoning) : ''
+        if (fromReasoning) clean = sanitizeReply(fromReasoning, { ...opts, salvaged: true })
         if (!clean.ok) {
+          if ((clean.reason === 'thinking' || clean.reason === 'empty') && (res.finish === 'length' || res.text.length > 200 || res.reasoning)) roomy = true
           last = { reason: clean.reason, detail: res.text.slice(0, 200), raw: res.text, via: res.via, ms: res.ms }
           // The model passed on purpose; asking again would only push it into saying something.
           if (clean.reason === 'nothing') break

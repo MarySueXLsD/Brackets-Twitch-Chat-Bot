@@ -324,6 +324,8 @@ export interface UiSettings {
   launchAtLogin: boolean
   /** Start replying as soon as the app opens. */
   autoStart: boolean
+  /** Look for a new version on GitHub now and then. */
+  checkUpdates: boolean
   /** How many minutes the rhythm strip shows. */
   stripMin: 2 | 5 | 15
   welcomed: boolean
@@ -407,6 +409,23 @@ export interface LlmSample {
   via: string
   ms: number
   error?: string
+}
+
+export interface UpdateStatus {
+  state: 'idle' | 'checking' | 'none' | 'available' | 'downloading' | 'installing' | 'error'
+  current: string
+  latest?: string
+  /** The release page. */
+  page?: string
+  notes?: string
+  /** Installer size in bytes. */
+  size?: number
+  /** While downloading, 0..1. */
+  progress?: number
+  checkedAt?: number
+  error?: string
+  /** This copy can install an update itself (an installed Windows build, not one run from source). */
+  canInstall: boolean
 }
 
 export interface AppInfo {

@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { create } from 'zustand'
 import { merge } from '@shared/defaults'
-import type { AppInfo, AuthStatus, Beat, BotStatus, DecisionEntry, DeepPartial, FeedItem, Lang, ReplyItem, RouterStatus, Settings } from '@shared/types'
+import type { UpdateStatus, AppInfo, AuthStatus, Beat, BotStatus, DecisionEntry, DeepPartial, FeedItem, Lang, ReplyItem, RouterStatus, Settings } from '@shared/types'
 import { api } from './api'
 
 export type View = 'monitor' | 'style' | 'behavior' | 'messages' | 'account' | 'engine' | 'settings'
@@ -24,6 +24,7 @@ interface State {
   auth: AuthStatus | null
   router: RouterStatus | null
   info: AppInfo | null
+  update: UpdateStatus | null
   status: BotStatus | null
   feed: FeedItem[]
   replies: ReplyItem[]
@@ -51,6 +52,7 @@ export const useApp = create<State>((set, get) => ({
   auth: null,
   router: null,
   info: null,
+  update: null,
   status: null,
   feed: [],
   replies: [],
@@ -83,10 +85,10 @@ export const useApp = create<State>((set, get) => ({
     // React's strict mode runs effects twice in development; listeners must be attached once.
     if (started) return
     started = true
-    const [settings, auth, router, info, snap] = await Promise.all([api.settings.get(), api.auth.status(), api.router.status(), api.app.info(), api.bot.snapshot()])
+    const [settings, auth, router, info, snap, update] = await Promise.all([api.settings.get(), api.auth.status(), api.router.status(), api.app.info(), api.bot.snapshot(), api.update.status()])
     beats.length = 0
     beats.push(...snap.beats)
-    set({ ready: true, settings, auth, router, info, status: snap.status, feed: snap.feed, replies: snap.replies, decisions: snap.decisions })
+    set({ ready: true, settings, auth, router, info, update, status: snap.status, feed: snap.feed, replies: snap.replies, decisions: snap.decisions })
 
     api.settings.onChanged((s) => {
       // While the window's own change is on its way, its answer will carry the newest state.
@@ -94,6 +96,7 @@ export const useApp = create<State>((set, get) => ({
     })
     api.auth.onChanged((a) => set({ auth: a }))
     api.router.onStatus((r) => set({ router: r }))
+    api.update.onStatus((u) => set({ update: u }))
     api.bot.onEvents((batch) => {
       const st = get()
       let feed = st.feed

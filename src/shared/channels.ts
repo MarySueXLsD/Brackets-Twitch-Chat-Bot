@@ -44,6 +44,12 @@ export const API_CHANNELS = {
     setCustomKey: 'llm:set-custom-key',
     hasCustomKey: 'llm:has-custom-key'
   },
+  update: {
+    status: 'update:status',
+    check: 'update:check',
+    install: 'update:install',
+    onStatus: 'update:on-status'
+  },
   app: {
     info: 'app:info',
     openExternal: 'app:open-external',
@@ -70,3 +76,4 @@ export const ALLOWED_LINKS = [
   'https://github.com/MarySueXLsD',
   'https://marysue.itch.io'
 ]
+// The GitHub link above also covers the release pages the update notice opens.

@@ -7,6 +7,7 @@ import type { BotEvent } from '@shared/types'
 import { Bot } from './bot'
 import { createDemo } from './demo'
 import { registerIpc } from './ipc'
+import { Updater } from './updater'
 import { router } from './router'
 import { takeShots } from './shots'
 import { store } from './store'
@@ -30,6 +31,7 @@ let running = false
 const realAuth = demo ? null : new Auth(store)
 const auth = demo ? demo.auth : realAuth!
 const bot = demo ? new Bot(store, demo.auth, router, demo.chat, { model: demo.model, demo: demo.scene }) : new Bot(store, realAuth!, router, new TwitchChat())
+const updater = new Updater(() => quit())
 
 const resource = (name: string): string => (app.isPackaged ? path.join(process.resourcesPath, name) : path.join(app.getAppPath(), 'resources', name))
 
@@ -150,7 +152,9 @@ if (!app.requestSingleInstanceLock()) {
       }
       return key
     }
-    registerIpc({ store, auth, router, bot, window: () => win, applyStartup, quit })
+    registerIpc({ store, auth, router, bot, updater, window: () => win, applyStartup, quit })
+    // The demo and pictures runs never look for updates.
+    if (!demo && (!process.env.BRACKETS_SHOTS || process.env.BRACKETS_UPDATE_TEST)) updater.schedule(() => store.get().ui.checkUpdates)
 
     bot.on('events', (batch: BotEvent[]) => {
       for (const ev of batch) {

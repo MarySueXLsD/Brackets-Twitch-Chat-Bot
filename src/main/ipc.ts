@@ -8,6 +8,7 @@ import type { Bot } from './bot'
 import { listModels } from './llm'
 import type { Router } from './router'
 import type { Store } from './store'
+import type { Updater } from './updater'
 
 /** The sign-in as the window uses it: the real one, or the demo's. */
 export interface AccountApi {
@@ -24,6 +25,7 @@ export interface Deps {
   auth: AccountApi
   router: Router
   bot: Bot
+  updater: Updater
   window: () => BrowserWindow | null
   applyStartup: () => void
   quit: () => void
@@ -44,8 +46,12 @@ export function registerIpc(d: Deps): void {
   }
 
   store.on('changed', (s: Settings) => send(C.settings.onChanged, s))
-  auth.on('changed', (s) => send(C.auth.onChanged, s))
+  auth.on('changed', (s) => {
+    send(C.auth.onChanged, s)
+    bot.accountChanged(s)
+  })
   router.on('status', (s) => send(C.router.onStatus, s))
+  d.updater.on('status', (s) => send(C.update.onStatus, s))
   bot.on('events', (batch) => send(C.bot.onEvents, batch))
 
   handle(C.settings.get, () => store.get())
@@ -134,6 +140,10 @@ export function registerIpc(d: Deps): void {
   handle(C.llm.prompt, (message: string) => bot.promptPreview(String(message ?? '')))
   handle(C.llm.setCustomKey, (key: string) => store.setSecret('llm.customKey', String(key ?? '').trim()))
   handle(C.llm.hasCustomKey, () => Boolean(store.secret('llm.customKey')))
+
+  handle(C.update.status, () => d.updater.get())
+  handle(C.update.check, () => d.updater.check())
+  handle(C.update.install, () => d.updater.install())
 
   handle(C.app.info, (): AppInfo => ({ version: app.getVersion(), routerVersion: router.version, electron: process.versions.electron, locale: app.getLocale(), dataDir: store.dir, platform: process.platform, packaged: app.isPackaged }))
   handle(C.app.openExternal, (url: string) => {

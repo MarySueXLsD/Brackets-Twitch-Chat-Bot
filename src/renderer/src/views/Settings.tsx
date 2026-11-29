@@ -1,10 +1,65 @@
 import { useState } from 'react'
-import { Check, Download, FolderOpen, Upload } from 'lucide-react'
+import { ArrowUpCircle, Check, Download, FolderOpen, RefreshCw, Upload } from 'lucide-react'
 import { AUTHOR } from '@shared/defaults'
 import { BRAND_PREVIEW, THEMES, type ThemeDef } from '@shared/themes'
 import { api } from '../api'
-import { Button, cn, ExternalLink, Field, Page, PageHeader, Section, Segmented, Switch } from '../components/ui'
+import { Button, cn, ExternalLink, Field, Page, PageHeader, Section, Segmented, Spinner, Switch } from '../components/ui'
 import { useApp, useL } from '../store'
+
+/** The version in use, a newer one when there is one, and the button that installs it. */
+function Updates({ l }: { l: (ru: string, en: string) => string }) {
+  const u = useApp((s) => s.update)
+  const ui = useApp((s) => s.settings!.ui)
+  const patch = useApp((s) => s.patch)
+  if (!u) return null
+  const busy = u.state === 'checking' || u.state === 'downloading' || u.state === 'installing'
+  const mb = u.size ? ` (${Math.round(u.size / 1048576)} ${l('МБ', 'MB')})` : ''
+  const line =
+    u.state === 'checking'
+      ? l('Проверяю…', 'Checking…')
+      : u.state === 'none'
+        ? l(`У тебя последняя версия, ${u.current}.`, `You have the latest version, ${u.current}.`)
+        : u.state === 'available'
+          ? l(`Вышла версия ${u.latest}. У тебя ${u.current}.`, `Version ${u.latest} is out. You have ${u.current}.`)
+          : u.state === 'downloading'
+            ? l(`Скачиваю ${u.latest}: ${Math.round((u.progress ?? 0) * 100)}%`, `Downloading ${u.latest}: ${Math.round((u.progress ?? 0) * 100)}%`)
+            : u.state === 'installing'
+              ? l('Устанавливаю. Brackets закроется и через несколько секунд откроется уже новым.', 'Installing. Brackets will close and open again as the new version in a few seconds.')
+              : u.state === 'error'
+                ? l(`Не получилось: ${u.error ?? ''}`, `That did not work: ${u.error ?? ''}`)
+                : l(`Версия ${u.current}.`, `Version ${u.current}.`)
+  return (
+    <Section title={l('Обновления', 'Updates')} description={l('Новые версии выходят на GitHub. Настройки, вход в Twitch и ключи при обновлении остаются.', 'New versions come out on GitHub. Settings, the Twitch sign-in and the keys stay through an update.')}>
+      <div className="flex flex-wrap items-center gap-3">
+        <p className={cn('min-w-0 flex-1 text-[0.95rem]', u.state === 'error' ? 'text-danger' : u.state === 'available' ? 'text-text' : 'text-text-2')}>{line}</p>
+        {u.state === 'available' && u.canInstall && (
+          <Button variant="primary" onClick={() => void api.update.install()}>
+            <ArrowUpCircle size={15} aria-hidden />
+            {l(`Обновить${mb}`, `Update${mb}`)}
+          </Button>
+        )}
+        {u.state === 'available' && !u.canInstall && u.page && <ExternalLink href={u.page}>{l('Страница версии', 'Release page')}</ExternalLink>}
+        {!busy && u.state !== 'available' && (
+          <Button variant="outline" onClick={() => void api.update.check()}>
+            <RefreshCw size={15} aria-hidden />
+            {l('Проверить', 'Check now')}
+          </Button>
+        )}
+        {busy && <Spinner />}
+      </div>
+      {u.state === 'available' && !u.canInstall && <p className="mt-2 text-[0.84rem] text-text-3">{l('Эта копия запущена из исходников и сама не обновляется.', 'This copy runs from source and does not update itself.')}</p>}
+      {u.state === 'available' && u.page && u.canInstall && (
+        <p className="mt-2 text-[0.84rem] text-text-3">
+          {l('Что нового: ', 'What is new: ')}
+          <ExternalLink href={u.page}>{l('страница версии', 'the release page')}</ExternalLink>
+        </p>
+      )}
+      <div className="mt-3">
+        <Switch checked={ui.checkUpdates} onChange={(checkUpdates) => patch({ ui: { checkUpdates } })} label={l('Проверять обновления сами', 'Check for updates by itself')} description={l('При запуске и раз в шесть часов Brackets спрашивает у GitHub номер последней версии. Обновление ставится, только когда ты нажмёшь кнопку.', 'At start and every six hours Brackets asks GitHub for the latest version number. An update is installed only when you press the button.')} />
+      </div>
+    </Section>
+  )
+}
 
 /** Save the settings to a file and load them back: for a second computer, a friend, or a backup. */
 function SettingsFile({ l }: { l: (ru: string, en: string) => string }) {
@@ -143,6 +198,8 @@ export function SettingsView() {
         </div>
         <SettingsFile l={l} />
       </Section>
+
+      <Updates l={l} />
 
       <Section title={l('О программе', 'About')}>
         <p className="text-[0.95rem] text-text">

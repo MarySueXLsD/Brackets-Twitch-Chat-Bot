@@ -133,6 +133,21 @@ export async function takeShots(win: BrowserWindow, hooks: ShotHooks): Promise<v
       }
     }
 
+    // With BRACKETS_UPDATE_TEST: check for an update and picture it; with BRACKETS_UPDATE_DOWNLOAD=1 also
+    // download and verify it (never installed in a test run).
+    if (process.env.BRACKETS_UPDATE_TEST) {
+      await go('settings')
+      await js(`window.brackets.update.check()`)
+      await sleep(400)
+      await js(`[...document.querySelectorAll('h2')].find((h) => /Обновления|Updates/.test(h.textContent))?.scrollIntoView({ block: 'center' })`)
+      await sleep(300)
+      await shot('update-found')
+      if (process.env.BRACKETS_UPDATE_DOWNLOAD) await js(`window.brackets.update.install()`)
+      writeFileSync(path.join(dir, 'update.json'), JSON.stringify(await js(`window.brackets.update.status()`), null, 2))
+      await sleep(500)
+      await shot('update')
+    }
+
     if (process.env.BRACKETS_SHOTS_DASHBOARD) {
       const board = await hooks.dashboard()
       if (board) {

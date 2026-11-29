@@ -204,17 +204,52 @@ function lowerExcept(text: string, keep: string[]): string {
 }
 
 /** Turn raw model output into one clean chat line, or say why it cannot be sent. */
-export function sanitizeReply(raw: string, o: SanitizeOptions): SanitizeResult {
+/**
+ * A model that thinks out loud often gets to its answer in the end: "Final answer: ну да)", or a
+ * draft ("Draft 2: «ну да)»"). The last such line, its quoted part when it has one; '' when there
+ * is none, which is usual when the model ran out of room before it got there.
+ */
+export function finalFromThinking(raw: string): string {
+  const text = String(raw ?? '')
+  const marker = /(?:^|[\s*_#>(-])(final(?:\s+(?:answer|response|output|reply|message|choice|version|line|polish))?|selected(?:\s+(?:response|option|reply))?|draft(?:\s*#?\d+)?|option(?:\s*#?\d+)?|итог(?:овый\s+ответ)?|окончательный\s+ответ|вариант(?:\s*№?\d+)?)\s*(?:\([^)\n]{0,40}\))?\s*[*_]*\s*[:：]\s*[*_]*[ \t]*(.*)/giu
+  const found = [...text.matchAll(marker)]
+  for (let i = found.length - 1; i >= 0; i--) {
+    // A draft or an option counts only in quotes; unquoted, it is usually a note about the reply.
+    const final = /^(?:final|selected|итог|окончательный)/iu.test(found[i][1])
+    let line = found[i][2].trim()
+    if (!line) {
+      // "Final answer:" on a line of its own, the answer under it.
+      const after = text.slice((found[i].index ?? 0) + found[i][0].length).split(/\r?\n/).map((l) => l.trim()).find(Boolean)
+      line = after ?? ''
+    }
+    const quoted = /["«“„]([^"»”\n]{1,200})["»”]/u.exec(line)
+    // A quote that never closes is a draft cut off halfway.
+    if (!quoted && /["«“„]/u.test(line)) continue
+    const candidate = (quoted ? quoted[1] : line).replace(/^[*_`\s]+|[*_`\s]+$/g, '').trim()
+    if (!candidate || !/\p{L}/u.test(candidate) || candidate.length > 220) continue
+    if (!quoted && (!final || isThinking(candidate) || META.some((re) => re.test(candidate)))) continue
+    return candidate
+  }
+  return ''
+}
+
+export function sanitizeReply(raw: string, o: SanitizeOptions & { salvaged?: boolean }): SanitizeResult {
+  // Thinking out loud is not a reply, but the reply may be at the end of it.
+  const salvage = (): SanitizeResult => {
+    if (o.salvaged) return { ok: false, reason: 'thinking' }
+    const final = finalFromThinking(raw)
+    return final ? sanitizeReply(final, { ...o, salvaged: true }) : { ok: false, reason: 'thinking' }
+  }
   const lines = stripThinking(String(raw ?? '')).split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 0)
   if (!lines.length) return { ok: false, reason: 'empty' }
   // The model may pass: it is told to answer with this one word when there is nothing to say.
   if (/^[^\p{L}]*(?:пропуск|skip|pass)[^\p{L}]*$/iu.test(lines[0])) return { ok: false, reason: 'nothing' }
-  if (isThinking(lines[0])) return { ok: false, reason: 'thinking' }
+  if (isThinking(lines[0])) return salvage()
   // One line only. A line that ends with a colon is a heading ("Ответ:"), so the reply is the one
   // under it; if nothing is, there is no reply.
   let s = lines.find((l) => !/[:：]$/.test(l)) ?? ''
   if (!s) return { ok: false, reason: 'empty' }
-  if (isThinking(s)) return { ok: false, reason: 'thinking' }
+  if (isThinking(s)) return salvage()
 
   // "nick: text", "Ответ: text", list bullets, quote marks and markdown around the whole thing.
   const own = o.ownLogin ? escapeRe(o.ownLogin) + '|' : ''

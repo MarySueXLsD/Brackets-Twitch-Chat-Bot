@@ -1,10 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { cleanOutgoing, normalizeChannel, parseIrcLine, privmsg, toChatMessage, unescapeTag } from '../src/core/irc.ts'
-import { addBrackets, addressedTo, asksIfBot, dedupeKey, findQuick, hasLink, hasWord, isQuestion, isReaction, isRefusal, isSpammy, mentions, quickText, sanitizeReply } from '../src/core/filters.ts'
+import { addBrackets, addressedTo, asksIfBot, dedupeKey, finalFromThinking, findQuick, hasLink, hasWord, isQuestion, isReaction, isRefusal, isSpammy, mentions, quickText, sanitizeReply } from '../src/core/filters.ts'
 import { classify, ineligible, Pacer, pickChance, typingDelay } from '../src/core/pacer.ts'
 import { buildPrompt, detectLang, pickExamples } from '../src/core/persona.ts'
 import { buildPickPrompt, parsePick } from '../src/core/picker.ts'
+import { newer } from '../src/core/version.ts'
 import { DEFAULT_SETTINGS, defaultPersona, merge, sanitizeSettings } from '../src/shared/defaults.ts'
 import type { Behavior, ChatMessage } from '../src/shared/types.ts'
 
@@ -622,4 +623,32 @@ test('new settings are filled in and kept in range', () => {
   assert.equal(s.behavior.quick.length, 1)
   assert.deepEqual(s.behavior.quick[0], { id: 'q0', on: true, words: ['hi'], replies: ['hey)'], always: false })
   assert.equal(s.persona.extra, '')
+})
+
+test('the answer at the end of thinking out loud is kept; thinking cut short is still dropped', () => {
+  const ru = { ...opts, lang: 'ru' as const, target: { name: 'Jemkin_', text: 'клан мир в прайме' } }
+  const finished = 'Here\'s a thinking process:\n1. **Analyze User Input:** a viewer says "клан мир в прайме".\n2. **Draft 1:** "ну да, мир в форме)"\n3. **Draft 2:** "мир топ)"\n\n**Final Answer:** мир сегодня в ударе)'
+  assert.equal(finalFromThinking(finished), 'мир сегодня в ударе)')
+  assert.deepEqual(sanitizeReply(finished, ru), { ok: true, text: 'мир сегодня в ударе)' })
+  // Cut off after a draft: the last draft is the model's own attempt at this very message.
+  const cut = 'The user wants me to act as the streamer.\n*Draft 1:* "ну да, мир в форме)"\n*Draft 2:* "мир топ'
+  assert.equal(finalFromThinking(cut), 'ну да, мир в форме)')
+  // Cut off before any answer: nothing to keep.
+  const nothing = 'The user is asking me to respond to a specific chat message: "клан мир в прайме" (clan mir in prime). This appears to be a comment about a clan'
+  assert.equal(finalFromThinking(nothing), '')
+  assert.deepEqual(sanitizeReply(nothing, ru), { ok: false, reason: 'thinking' })
+  // A draft that talks about the reply is not a reply.
+  assert.equal(finalFromThinking('Thinking Process:\nDraft 1: keep it short and casual, use a bracket'), '')
+  // An answer still has to pass every other check: English in a Russian chat is dropped.
+  assert.equal(sanitizeReply('Thinking Process:\nFinal answer: "the clan is in great form today, honestly"', ru).ok, false)
+})
+
+test('an update is offered only for a higher version', () => {
+  assert.equal(newer('0.3.0', '0.2.0'), true)
+  assert.equal(newer('v0.10.0', '0.9.9'), true)
+  assert.equal(newer('0.2.0', '0.2.0'), false)
+  assert.equal(newer('0.2.0', '0.3.0'), false)
+  assert.equal(newer('1.0', '0.99.99'), true)
+  assert.equal(newer('0.3.0-beta', '0.3.0'), false)
+  assert.equal(newer('0.3.0', '0.3.0-beta'), true)
 })

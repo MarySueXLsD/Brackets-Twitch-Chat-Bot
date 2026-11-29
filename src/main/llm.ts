@@ -16,6 +16,10 @@ export interface ChatResult {
   /** Which provider and model answered, as "provider/model" when the server says. */
   via: string
   ms: number
+  /** Why the model stopped: 'length' means it ran out of room. */
+  finish?: string
+  /** Reasoning a server sends apart from the answer, when it does. */
+  reasoning?: string
 }
 
 export class LlmError extends Error {
@@ -75,7 +79,8 @@ export async function chat(a: ChatArgs): Promise<ChatResult> {
   }
   const choice = body?.choices?.[0]
   const via = res.headers.get('x-routed-via') || [body?.provider, body?.model].filter(Boolean).join('/') || a.model
-  return { text: contentOf(choice?.message), via, ms: Date.now() - started }
+  const reasoning = choice?.message?.reasoning_content ?? choice?.message?.reasoning
+  return { text: contentOf(choice?.message), via, ms: Date.now() - started, finish: String(choice?.finish_reason ?? ''), ...(typeof reasoning === 'string' && reasoning ? { reasoning } : {}) }
 }
 
 /** The model names a server offers, for the picker. Empty when it will not say. */

@@ -1,4 +1,4 @@
-import { Cpu, FlaskConical, MessagesSquare, Radio, Timer, type LucideIcon } from 'lucide-react'
+import { ArrowUpCircle, Cpu, FlaskConical, MessagesSquare, Radio, Timer, type LucideIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useApp, useL } from '../store'
 import { cn } from './ui'
@@ -29,6 +29,7 @@ export function StatusBar() {
   const router = useApp((st) => st.router)
   const source = useApp((st) => st.settings?.llm.source ?? 'builtin')
   const version = useApp((st) => st.info?.version ?? '')
+  const update = useApp((st) => st.update)
   const setView = useApp((st) => st.setView)
   if (!s) return <footer className="h-7 shrink-0 border-t border-line bg-side" />
 
@@ -85,7 +86,13 @@ export function StatusBar() {
       <Seg icon={Cpu} title={l('Нейросеть, которая пишет ответы', 'The model that writes the replies')} tone={engine.tone} onClick={() => setView('engine')}>
         {engine.text}
       </Seg>
-      <Seg title="Brackets">{version}</Seg>
+      {update?.state === 'available' || update?.state === 'downloading' || update?.state === 'installing' ? (
+        <Seg icon={ArrowUpCircle} tone="ok" title={l('Вышла новая версия Brackets', 'A new version of Brackets is out')} onClick={() => setView('settings')}>
+          {update.state === 'available' ? l(`обновить до ${update.latest}`, `update to ${update.latest}`) : update.state === 'downloading' ? l(`загрузка ${Math.round((update.progress ?? 0) * 100)}%`, `downloading ${Math.round((update.progress ?? 0) * 100)}%`) : l('устанавливается…', 'installing…')}
+        </Seg>
+      ) : (
+        <Seg title="Brackets">{version}</Seg>
+      )}
     </footer>
   )
 }

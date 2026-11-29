@@ -34,6 +34,7 @@ It can also sit in someone else's chat as one of the viewers; it tells which by 
 
 What it will not do:
 
+- **It sends nothing about you anywhere.** Besides Twitch and the model services, the only other address it contacts is GitHub's, to read the latest version number.
 - **It never sees your Twitch password.** You sign in on Twitch's own page with a short code.
 - **It does not send links, commands or @mentions** the model made up, and it drops replies where a model answers like an assistant or thinks out loud.
 - **It does not answer "are you a bot?"** A made-up "no" would be a lie told in your name. It stays silent, flags the message, and leaves the answer to you.
@@ -66,6 +67,8 @@ The pictures use the built-in demo: a made-up stream with invented viewers and s
 2. Windows shows "Windows protected your PC" once, because the installer has no paid code signature: **More info → Run anyway**.
 3. Type your channel next to **Start** and press it. Without a sign-in this is test mode: you see what it would answer, and nothing is sent.
 4. To let it answer for real, sign in on the **Account** page (below).
+
+**Updates.** From 0.3.0 on, Brackets looks on GitHub for a new version at start and every six hours, and shows "update to …" in the status bar. **Settings → Updates → Update** downloads the installer, checks it against the release's `SHA256SUMS.txt`, installs it and starts the new version. Settings, the sign-in and keys are kept. The check can be switched off there; nothing is installed without the button. Versions before 0.3.0 have to be updated once by hand.
 
 ## Signing in to Twitch
 
@@ -170,6 +173,7 @@ The pictures and the GIF on this page are made by the app itself. `src/main/shot
 | `src/main/twitch/` | The chat connection and the sign-in |
 | `src/main/router.ts`, `router/host.ts` | Running FreeLLMAPI |
 | `src/main/store.ts` | Settings and encrypted secrets |
+| `src/main/updater.ts` | Finding, checking and installing a new version |
 | `src/main/demo.ts` | The demo chat |
 | `src/renderer/` | The launcher window (`views/Messages.tsx` holds the page for what to answer and whom) |
 | `src/shared/` | Types, defaults and themes shared by both sides |
